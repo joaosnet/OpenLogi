@@ -153,8 +153,9 @@ fn openlogi_folder(service: &ITaskService) -> Result<ITaskFolder, CameraError> {
 
 /// Registers every `(full task path, task XML)` pair in the camera folder, as
 /// SYSTEM, startable only by the user `account` (a canonical SID) besides
-/// administrators. An existing task of the same name is replaced. When one task is
-/// refused, all of them go back to what they were before the call.
+/// administrators. An existing task of the same name is replaced, and every task in the
+/// folder that is not limited to one user is deleted. When one task is refused, the
+/// others go back to what they were before the call.
 pub(crate) fn register_tasks(
     tasks: Vec<(String, String)>,
     account: String,
@@ -178,10 +179,7 @@ pub(crate) fn register_tasks(
             .collect::<Result<Vec<_>, _>>()?;
         let service = connect()?;
         let folder = CameraFolder(camera_folder(&service)?);
-        replace_all(&folder, &tasks, |dacl| {
-            only_account_may_start(dacl, &account)
-        })
-        .map_err(CameraError::TaskFailures)
+        replace_all(&folder, &tasks, sole_account).map_err(CameraError::TaskFailures)
     })
 }
 
@@ -189,6 +187,10 @@ pub(crate) fn register_tasks(
 struct CameraFolder(ITaskFolder);
 
 impl TaskStore for CameraFolder {
+    fn leaves(&self) -> Result<Vec<String>, String> {
+        task_leaves(&self.0).map_err(|error| error.to_string())
+    }
+
     fn read(&self, leaf: &str) -> Result<Option<TaskState>, String> {
         // SAFETY: plain query on a live folder with a fresh BSTR argument.
         let task = match unsafe { self.0.GetTask(&BSTR::from(leaf)) } {
@@ -258,7 +260,7 @@ pub(crate) fn tasks_startable_by(account: String) -> Result<Vec<String>, CameraE
         let mut startable = Vec::new();
         for task in folder_tasks(&folder)? {
             let dacl = task_dacl(&task).map_err(|error| os_error(&error))?;
-            if only_account_may_start(&dacl, &account) {
+            if sole_account(&dacl).as_ref() == Some(&account) {
                 startable.push(task_name(&task)?);
             }
         }
@@ -269,25 +271,28 @@ pub(crate) fn tasks_startable_by(account: String) -> Result<Vec<String>, CameraE
 /// The `DACL_SECURITY_INFORMATION` flag of `GetSecurityDescriptor`: the Win32 value 4.
 const DACL_SECURITY_INFORMATION: i32 = 4;
 
-/// Whether a DACL in SDDL text lets `account` read and start the task, and admits
-/// nobody else but administrators and SYSTEM. Every entry must be understood:
-/// anything that is not a plain allow entry of a known identity fails.
-fn only_account_may_start(dacl: &str, account: &str) -> bool {
-    let mut account_may_start = false;
+/// The one account that a DACL in SDDL text lets read and start the task, when it admits
+/// nobody else but administrators and SYSTEM. Every entry must be understood: anything
+/// that is not a plain allow entry of a known identity gives `None`.
+fn sole_account(dacl: &str) -> Option<String> {
+    let mut account = None;
     for ace in dacl.split('(').skip(1) {
         let fields: Vec<&str> = ace.trim_end().trim_end_matches(')').split(';').collect();
         let ["A", _, rights, "", "", trustee] = fields[..] else {
-            return false;
+            return None;
         };
-        match canonical_sid(trustee) {
-            Some(sid) if sid == ADMINISTRATORS || sid == SYSTEM => {}
-            Some(sid) if sid == account && access_mask(rights) == Some(READ_AND_START) => {
-                account_may_start = true;
-            }
-            _ => return false,
+        let sid = canonical_sid(trustee)?;
+        if sid == ADMINISTRATORS || sid == SYSTEM {
+            continue;
         }
+        if access_mask(rights) != Some(READ_AND_START)
+            || account.as_ref().is_some_and(|known| *known != sid)
+        {
+            return None;
+        }
+        account = Some(sid);
     }
-    account_may_start
+    account
 }
 
 /// The access mask of an SDDL rights field: a hexadecimal number or a run of the
@@ -446,8 +451,7 @@ mod tests {
             sddl,
             format!("D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;{ACCOUNT})")
         );
-        assert!(only_account_may_start(&sddl, ACCOUNT));
-        assert!(!only_account_may_start(&sddl, OTHER));
+        assert_eq!(sole_account(&sddl).as_deref(), Some(ACCOUNT));
     }
 
     /// The shape Windows returns: masks as numbers, plus the entries it inherits
@@ -458,7 +462,7 @@ mod tests {
             "D:AI(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;{ACCOUNT})(A;ID;0x1f019f;;;BA)\
              (A;ID;0x1f019f;;;SY)(A;ID;FA;;;BA)(A;;FR;;;SY)"
         );
-        assert!(only_account_may_start(&dacl, ACCOUNT));
+        assert_eq!(sole_account(&dacl).as_deref(), Some(ACCOUNT));
     }
 
     #[test]
@@ -469,7 +473,7 @@ mod tests {
                 format!("(A;ID;0x1200a9;;;{trustee})"),
             ] {
                 let dacl = format!("{}{entry}", task_sddl(ACCOUNT));
-                assert!(!only_account_may_start(&dacl, ACCOUNT), "{dacl}");
+                assert_eq!(sole_account(&dacl), None, "{dacl}");
             }
         }
     }
@@ -478,7 +482,7 @@ mod tests {
     fn the_account_never_gets_more_or_less_than_start() {
         for rights in ["FA", "FR", "FX", "FRFW", "0x1f019f", "GA", "F", ""] {
             let dacl = format!("D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;{rights};;;{ACCOUNT})");
-            assert!(!only_account_may_start(&dacl, ACCOUNT), "{dacl}");
+            assert_eq!(sole_account(&dacl), None, "{dacl}");
         }
     }
 
@@ -486,7 +490,7 @@ mod tests {
     fn a_missing_or_unusual_descriptor_is_refused() {
         let denied = format!("D:(D;;FX;;;{ACCOUNT})(A;;FRFX;;;{ACCOUNT})");
         for dacl in ["", "D:", "D:NO_ACCESS_CONTROL", "D:(A;;FA;;;BA)", &denied] {
-            assert!(!only_account_may_start(dacl, ACCOUNT), "{dacl}");
+            assert_eq!(sole_account(dacl), None, "{dacl}");
         }
     }
 

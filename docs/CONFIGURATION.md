@@ -695,7 +695,9 @@ registers scheduled tasks that do it without asking again. Only administrators
 and the Windows user the permission is for can start those tasks. When another
 administrator approves the request, OpenLogi names that user and asks for a
 confirmation first. A camera has one permitted user: allowing it from another
-account replaces the first. The OpenLogi Camera is allowed and removed separately.
+account replaces the first. Allowing a camera also deletes tasks from an earlier
+version that other users could start. The OpenLogi Camera is allowed and removed
+separately.
 
 ### Payload actions
 

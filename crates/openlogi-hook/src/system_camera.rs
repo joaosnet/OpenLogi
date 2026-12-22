@@ -161,13 +161,16 @@ pub fn camera_account() -> Option<String> {
 /// (from [`camera_account`]) and administrators can then start. Needs administrator
 /// rights; ids that are not connected physical cameras are skipped. When the process
 /// runs as someone else, it first asks on screen whether `account` is the right one.
-/// A camera has one permitted user: allowing it for another replaces the first.
+/// A camera has one permitted user: allowing it for another replaces the first. Tasks
+/// that are not limited to one user, as an earlier version registered them, are deleted
+/// for every camera, connected or not.
 ///
 /// # Errors
 ///
 /// Fails off Windows, when `account` is not a user or is not confirmed, or when
-/// Windows refuses to register a task or to limit it to `account`. The tasks that
-/// existed before are then put back; one that cannot be is part of the error.
+/// Windows refuses to delete such an earlier task, to register a task or to limit it to
+/// `account`. The other tasks that existed before are then put back; one that cannot be
+/// is part of the error.
 pub fn allow_camera_switching(cameras: &[String], account: &str) -> Result<(), CameraError> {
     #[cfg(target_os = "windows")]
     {
