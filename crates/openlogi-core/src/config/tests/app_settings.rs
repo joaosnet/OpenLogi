@@ -278,3 +278,22 @@ fn an_unknown_update_channel_is_rejected() {
     .expect_err("an unknown channel must not load as another one");
     assert!(error.to_string().contains("nightly"), "{error}");
 }
+
+#[test]
+fn layout_notices_stay_on_unless_turned_off() {
+    assert!(Config::default().app_settings.layout_notices);
+
+    let predating: Config = toml::from_str(
+        r"
+            schema_version = 11
+            [app_settings]
+            elevation_notice = false
+        ",
+    )
+    .expect("config predating the layout-notice setting loads");
+    assert!(predating.app_settings.layout_notices);
+
+    let mut cfg = Config::default();
+    cfg.app_settings.layout_notices = false;
+    assert!(!write_and_read(&cfg).app_settings.layout_notices);
+}

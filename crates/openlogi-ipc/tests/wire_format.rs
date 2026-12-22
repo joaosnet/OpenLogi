@@ -439,6 +439,19 @@ fn notices() {
     );
     assert_wire(
         &NoticeObservation {
+            generation: 3,
+            notices: vec![Notice {
+                id: 3,
+                kind: NoticeKind::LayoutSwitched {
+                    layout: "US".into(),
+                },
+            }],
+            language: None,
+        },
+        "0301030102555300",
+    );
+    assert_wire(
+        &NoticeObservation {
             generation: 1,
             notices: Vec::new(),
             language: None,

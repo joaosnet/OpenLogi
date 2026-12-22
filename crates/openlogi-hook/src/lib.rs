@@ -48,6 +48,12 @@ pub use pointer::{
 mod probe;
 pub use probe::{DesktopPoint, DisplayBounds, PointerProbe, PointerState, WarpError};
 
+mod input_layout;
+pub use input_layout::{
+    InputLayout, InputLayoutSwitcher, current_input_layout, default_input_layout,
+    input_layout_label, installed_input_layouts,
+};
+
 /// Logitech's USB/Bluetooth vendor id (`0x046D`), widened from
 /// [`openlogi_core::hid::LOGITECH_VENDOR_ID`] because the hook's identity
 /// sources (IOKit, evdev) hand it back as a `u32`.

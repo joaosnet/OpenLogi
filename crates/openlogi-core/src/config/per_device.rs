@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     CameraControls, CameraStreamMode, Config, DeviceIdentity, DisableKey, GKeyOwner, GamingKeyMode,
-    LightSettings, Lighting, MomentumScrolling, OnboardMemory, ScrollResolution, SmartShift,
-    ThumbwheelSensitivity,
+    LayoutSwitch, LightSettings, Lighting, MomentumScrolling, OnboardMemory, ScrollResolution,
+    SmartShift, ThumbwheelSensitivity,
 };
 use crate::binding::{
     Action, ActionRingConfig, ActionRingIcon, ActionRingSize, ActionRingSlot, Binding, ButtonId,
@@ -417,6 +417,33 @@ impl Config {
                     .entry(device_key.to_string())
                     .or_default()
                     .reapply_on_reconnect = value;
+            }
+            None => {}
+        }
+    }
+
+    /// The layout-switch setting of `device_key`: disabled when the device has
+    /// none.
+    #[must_use]
+    pub fn layout_switch(&self, device_key: &str) -> LayoutSwitch {
+        self.devices
+            .get(device_key)
+            .and_then(|d| d.layout_switch.clone())
+            .unwrap_or_default()
+    }
+
+    /// Record the layout-switch setting of `device_key`. The default is stored
+    /// as no value, so the file keeps no table for it and a device with no
+    /// entry gets none.
+    pub fn set_layout_switch(&mut self, device_key: &str, value: LayoutSwitch) {
+        let value = (value != LayoutSwitch::default()).then_some(value);
+        match self.devices.get_mut(device_key) {
+            Some(device) => device.layout_switch = value,
+            None if value.is_some() => {
+                self.devices
+                    .entry(device_key.to_string())
+                    .or_default()
+                    .layout_switch = value;
             }
             None => {}
         }

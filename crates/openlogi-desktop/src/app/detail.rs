@@ -52,6 +52,7 @@ use crate::ui::theme::{
 
 mod backlight;
 mod easy_switch;
+mod layout_switch;
 mod leftovers;
 
 /// The preview plus the card's padding and its 1 px border. The border stays
@@ -1070,10 +1071,19 @@ fn keyboard_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoElement {
                 AppState::apply(cx, |state| state.commit_keep_os_layout(*keep));
             }),
     );
+    let layout_rows = if cfg!(target_os = "windows") {
+        layout_switch::layout_switch_rows(cx, pal)
+    } else {
+        None
+    };
     PanelCard::new(
         tr!("device.keys"),
         Icon::empty().path("action-icons/keyboard.svg"),
-        v_flex().gap_4().child(fn_lock_row).child(os_layout_row),
+        v_flex()
+            .gap_4()
+            .child(fn_lock_row)
+            .child(os_layout_row)
+            .children(layout_rows),
     )
 }
 
@@ -1664,6 +1674,153 @@ mod tests {
         cx.simulate_resize(size(px(800.), px(600.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx
+    }
+
+    /// Hosts the keyboard card's Windows layout-switch rows in a card-sized window.
+    #[cfg(target_os = "windows")]
+    struct LayoutSwitchHost;
+
+    #[cfg(target_os = "windows")]
+    impl Render for LayoutSwitchHost {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let pal = theme::palette(cx);
+            div()
+                .w(px(920.))
+                .children(super::layout_switch::layout_switch_rows(cx, pal))
+        }
+    }
+
+    /// The keyboard's unit id and the config key derived from it, so the saved
+    /// setting belongs to the keyboard rather than the mouse.
+    #[cfg(target_os = "windows")]
+    const KEYBOARD_UNIT: [u8; 4] = [0x4b, 0x42, 0x44, 0x01];
+    #[cfg(target_os = "windows")]
+    const KEYBOARD_KEY: &str = "unit:4b424401";
+    /// Portuguese (Brazil), layout id 0x0416_0416 (LANGID 0x0416 in both halves).
+    #[cfg(target_os = "windows")]
+    const PORTUGUESE_BRAZIL: u32 = 0x0416_0416;
+
+    /// A keyboard with `setting` saved and `installed` cached as the Windows
+    /// layouts. The window is tall so the whole card fits.
+    #[cfg(target_os = "windows")]
+    fn layout_switch_window(
+        cx: &mut TestAppContext,
+        setting: openlogi_core::config::LayoutSwitch,
+        installed: Vec<openlogi_hook::InputLayout>,
+    ) -> &mut VisualTestContext {
+        use crate::state::InputLayoutCatalog;
+        use openlogi_core::device::DeviceKind;
+        let mut config = Config::ephemeral();
+        config.set_layout_switch(KEYBOARD_KEY, setting);
+        let resolver = AssetResolver::new();
+        let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let mut inventory = direct_inventory(KEYBOARD_UNIT);
+        inventory.paired[0].kind = DeviceKind::Keyboard;
+        inventory.paired[0].codename = Some("Test keyboard".into());
+        let mut state = AppState::new(Sources {
+            inventories: &[inventory],
+            ..Sources::in_memory(config, &resolver, commands)
+        });
+        state.set_input_layouts(InputLayoutCatalog::for_test(installed));
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            let state = cx.new(|_| state);
+            AppState::set_global(state, cx);
+        });
+        let (_view, cx) = cx.add_window_view(|_, _| LayoutSwitchHost);
+        cx.simulate_resize(size(px(920.), px(1100.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx
+    }
+
+    #[cfg(target_os = "windows")]
+    fn windows_layout(id: u32, label: &str) -> openlogi_hook::InputLayout {
+        openlogi_hook::InputLayout {
+            id: openlogi_core::config::InputLayoutId::from_raw(id),
+            label: label.to_string(),
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[gpui::test]
+    fn the_layout_switch_toggle_is_shown_for_a_keyboard(cx: &mut TestAppContext) {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let cx = layout_switch_window(
+            cx,
+            openlogi_core::config::LayoutSwitch::default(),
+            Vec::new(),
+        );
+        assert!(cx.debug_bounds("layout-switch-row").is_some());
+        assert!(cx.debug_bounds("layout-switch-connect").is_none());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[gpui::test]
+    fn two_installed_layouts_show_the_connect_and_disconnect_choices(cx: &mut TestAppContext) {
+        use openlogi_core::config::LayoutSwitch;
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let setting = LayoutSwitch {
+            enabled: true,
+            ..LayoutSwitch::default()
+        };
+        let installed = vec![
+            windows_layout(0x0409_0409, "English (United States)"),
+            windows_layout(PORTUGUESE_BRAZIL, "Portuguese (Brazil)"),
+        ];
+        let cx = layout_switch_window(cx, setting, installed);
+        assert!(cx.debug_bounds("layout-switch-connect").is_some());
+        assert!(cx.debug_bounds("layout-switch-disconnect").is_some());
+        assert!(cx.debug_bounds("layout-switch-single").is_none());
+        assert!(
+            cx.debug_bounds("layout-switch-missing-note").is_none(),
+            "no caption is drawn when every chosen layout is installed"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[gpui::test]
+    fn one_installed_layout_shows_the_add_a_layout_text(cx: &mut TestAppContext) {
+        use openlogi_core::config::LayoutSwitch;
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let setting = LayoutSwitch {
+            enabled: true,
+            ..LayoutSwitch::default()
+        };
+        let installed = vec![windows_layout(0x0409_0409, "English (United States)")];
+        let cx = layout_switch_window(cx, setting, installed);
+        assert!(cx.debug_bounds("layout-switch-single").is_some());
+        assert!(
+            cx.debug_bounds("layout-switch-open-settings-control")
+                .is_some()
+        );
+        assert!(cx.debug_bounds("layout-switch-connect").is_none());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[gpui::test]
+    fn a_chosen_layout_that_is_no_longer_installed_still_shows_its_row(cx: &mut TestAppContext) {
+        use openlogi_core::config::{InputLayoutId, LayoutSwitch};
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let setting = LayoutSwitch {
+            enabled: true,
+            on_connect: Some(InputLayoutId::from_raw(PORTUGUESE_BRAZIL)),
+            ..LayoutSwitch::default()
+        };
+        let installed = vec![
+            windows_layout(0x0409_0409, "English (United States)"),
+            windows_layout(0x0407_0407, "German (Germany)"),
+        ];
+        let cx = layout_switch_window(cx, setting, installed);
+        assert!(cx.debug_bounds("layout-switch-connect").is_some());
+        assert!(cx.debug_bounds("layout-switch-single").is_none());
+        assert!(
+            cx.debug_bounds("layout-switch-missing-note").is_some(),
+            "the missing layout is named under its row"
+        );
     }
 
     /// The mouse on its cable, with its Direct route, as the other GPUI tests

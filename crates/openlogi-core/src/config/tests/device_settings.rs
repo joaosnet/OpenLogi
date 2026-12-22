@@ -123,6 +123,69 @@ fn reapply_on_reconnect_on_leaves_no_line_in_toml() {
 }
 
 #[test]
+fn layout_switch_roundtrips_per_device() {
+    let mut cfg = Config::default();
+    assert_eq!(cfg.layout_switch("2b042"), LayoutSwitch::default());
+    let setting = LayoutSwitch {
+        enabled: true,
+        on_connect: Some(InputLayoutId::from_raw(0x0409_0409)),
+        on_disconnect: DisconnectLayout::Layout(InputLayoutId::from_raw(0xF010_0416)),
+    };
+    cfg.set_layout_switch("2b042", setting.clone());
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(body.contains("layout_switch]"), "{body}");
+    assert!(body.contains("on_connect = \"04090409\""), "{body}");
+    assert!(body.contains("on_disconnect = \"f0100416\""), "{body}");
+    let restored = write_and_read(&cfg);
+    assert_eq!(restored.layout_switch("2b042"), setting);
+    assert_eq!(restored.layout_switch("absent"), LayoutSwitch::default());
+}
+
+#[test]
+fn layout_switch_default_writes_no_table() {
+    let mut cfg = Config::default();
+    cfg.set_layout_switch("absent", LayoutSwitch::default());
+    assert!(!cfg.devices.contains_key("absent"));
+
+    cfg.set_layout_switch(
+        "2b042",
+        LayoutSwitch {
+            enabled: true,
+            ..LayoutSwitch::default()
+        },
+    );
+    cfg.set_layout_switch("2b042", LayoutSwitch::default());
+    assert_eq!(cfg.devices["2b042"].layout_switch, None);
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(!body.contains("layout_switch"), "{body}");
+}
+
+#[test]
+fn layout_switch_disconnect_words_roundtrip() {
+    let mut cfg = Config::default();
+    for on_disconnect in [DisconnectLayout::SystemDefault, DisconnectLayout::Previous] {
+        cfg.set_layout_switch(
+            "2b042",
+            LayoutSwitch {
+                enabled: true,
+                on_connect: None,
+                on_disconnect,
+            },
+        );
+        assert_eq!(
+            write_and_read(&cfg).layout_switch("2b042").on_disconnect,
+            on_disconnect
+        );
+    }
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(body.contains("on_disconnect = \"previous\""), "{body}");
+    assert!(
+        !body.contains("on_connect"),
+        "an unset on_connect is omitted: {body}"
+    );
+}
+
+#[test]
 fn smooth_wheel_defaults_off_and_roundtrips_per_device() {
     let mut cfg = Config::default();
     assert!(!cfg.smooth_wheel("mouse"));

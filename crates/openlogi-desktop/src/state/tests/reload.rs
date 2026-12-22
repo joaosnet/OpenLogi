@@ -294,6 +294,59 @@ fn lock_key_notifications_persist_and_reload_only_when_changed() {
     }
 }
 
+#[test]
+fn layout_notices_persist_and_reload_only_when_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(openlogi_core::paths::CONFIG_FILE);
+    let (config, file) = ConfigFile::load_from_path(&path).unwrap();
+    let resolver = AssetResolver::new();
+    let (commands, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::new(Sources {
+        persistence: ConfigPersistence::UserFile(file),
+        ..Sources::in_memory(config, &resolver, commands)
+    });
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(crate::services::ipc::Command::LoadConfig(_))
+    ));
+    assert!(
+        state.app_settings().layout_notices,
+        "the layout notice is on unless the user turns it off"
+    );
+
+    for enabled in [false, true] {
+        assert_eq!(
+            state.commit_layout_notices(enabled),
+            [StateEvent::SettingsChanged]
+        );
+        assert_eq!(state.app_settings().layout_notices, enabled);
+        assert_eq!(
+            Config::load_from_path(&path)
+                .unwrap()
+                .app_settings
+                .layout_notices,
+            enabled
+        );
+        assert!(
+            matches!(
+                receiver.try_recv(),
+                Ok(crate::services::ipc::Command::ReloadConfig(_))
+            ),
+            "a save reloads the agent"
+        );
+        assert!(receiver.try_recv().is_err());
+
+        assert_eq!(
+            state.commit_layout_notices(enabled),
+            [StateEvent::SettingsChanged]
+        );
+        assert!(
+            receiver.try_recv().is_err(),
+            "an unchanged setting must not reload"
+        );
+    }
+}
+
 /// A live language switch runs inside `AppState::update`, and the menu rebuild
 /// it schedules reads the same entity (the Device menu lists devices). Rebuilt
 /// synchronously that read is re-entrant and panics ("cannot read … while it is

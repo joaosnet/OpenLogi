@@ -22,6 +22,7 @@ mod function_key;
 mod gestures;
 mod identity;
 mod key_trigger;
+mod layout_switch;
 mod leftover;
 mod migrate;
 mod per_app;
@@ -52,6 +53,10 @@ pub use flow::{
 pub use function_key::FunctionKey;
 pub use identity::{RouteCensus, RouteSharing, canonical_device_key};
 pub use key_trigger::{KeyModifiers, KeyTrigger, KeyboardConfig, ParseTriggerError};
+pub use layout_switch::{
+    DisconnectLayout, InputLayoutId, LayoutSwitch, ParseDisconnectLayoutError,
+    ParseInputLayoutError,
+};
 pub use leftover::{Leftover, LeftoverFold, LeftoverWinner, NotALeftover};
 pub use revision::ConfigRevision;
 pub use settings::LightSettings;

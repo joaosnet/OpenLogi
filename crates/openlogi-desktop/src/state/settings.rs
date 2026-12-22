@@ -443,6 +443,19 @@ impl AppState {
         self.persist_and_reload("lock-key notifications setting");
         StateEvent::SettingsChanged.into()
     }
+
+    /// Toggle the on-screen notice shown when the agent switches the Windows
+    /// layout, and persist it. The agent reads the new value on config reload.
+    /// An already-set value writes nothing and is still reported.
+    pub fn commit_layout_notices(&mut self, enabled: bool) -> StateEvents {
+        if self.config.app_settings.layout_notices == enabled {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.layout_notices = enabled);
+        self.persist_and_reload("layout switch notices setting");
+        StateEvent::SettingsChanged.into()
+    }
     /// Toggle the administrator-mode notice in the main window and persist it.
     /// The window reads the new value on config reload; while off it shows no
     /// notice. An already-set value writes nothing and is still reported; disk

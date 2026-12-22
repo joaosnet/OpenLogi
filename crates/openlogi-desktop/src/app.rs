@@ -266,6 +266,12 @@ pub struct AppView {
     /// Explains a forget the receiver refused, which needs the window.
     #[expect(dead_code, reason = "held to keep the AppState subscription alive")]
     removal_obs: Subscription,
+    /// Re-reads the Windows input layouts when this window becomes active.
+    #[expect(
+        dead_code,
+        reason = "held to keep the window-activation subscription alive"
+    )]
+    layout_activation_obs: Subscription,
     /// Whether the last frame was the fail-closed configuration-error screen.
     /// A successful save must redraw that screen even though the error is gone.
     config_issue_visible: bool,
@@ -356,6 +362,15 @@ impl AppView {
             }
         });
         let removal_obs = explain_refused_removals(&state, window, cx);
+        // The keyboard card offers the Windows layouts; re-read them now and
+        // whenever this window is activated, so a layout added in Windows shows
+        // up on return. Redraw only when the list actually changed.
+        AppState::refresh_input_layouts(cx);
+        let layout_activation_obs = cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() && AppState::refresh_input_layouts(cx) {
+                cx.notify();
+            }
+        });
         Self {
             focus_handle,
             route: Route::Home,
@@ -379,6 +394,7 @@ impl AppView {
             appearance_obs: None,
             state_obs,
             removal_obs,
+            layout_activation_obs,
             config_issue_visible: false,
             accessibility_dismissed: false,
             active_tab: DetailTab::Buttons,

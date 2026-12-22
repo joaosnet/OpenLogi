@@ -196,6 +196,8 @@ pub use succession::Identity;
 ///      button or an Actions Ring slot. `AgentStatus::elevated` appended —
 ///      the agent runs with administrator rights. `Agent::restart_unelevated`
 ///      appended — restart the GUI and agent without them.
+///      `NoticeKind::LayoutSwitched` appended — the agent switched the Windows
+///      input layout for a keyboard's connect or disconnect.
 pub const PROTOCOL_VERSION: u32 = 46;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -912,6 +914,13 @@ pub enum NoticeKind {
         kind: DeviceKind,
         /// The reading that made the battery low.
         battery: BatteryInfo,
+    },
+    /// The agent switched the Windows input layout; `layout` is the display
+    /// name of the layout now in use.
+    LayoutSwitched {
+        /// The display name of the layout now in use, e.g. "English (United
+        /// States)".
+        layout: String,
     },
 }
 

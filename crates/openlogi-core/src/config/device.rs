@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::button_map::{deserialize_button_map, deserialize_button_maps_by_app};
+use super::layout_switch::LayoutSwitch;
 use super::settings::{
     CameraControls, CameraStreamMode, GKeyOwner, GamingKeyMode, GestureOwner, LightSettings,
     Lighting, MomentumScrolling, OnboardMemory, ScrollResolution, SmartShift,
@@ -370,6 +371,10 @@ pub struct DeviceConfig {
     /// line in the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reapply_on_reconnect: Option<bool>,
+    /// Switch the Windows input layout when this keyboard connects or
+    /// disconnects. `None` means "never set", which is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_switch: Option<LayoutSwitch>,
     /// Report rate (HID++ `0x8060` / `0x8061`), in hertz. The agent re-applies
     /// it when the device reconnects, like [`Self::dpi`], but only where the
     /// device lists it for the connection it is on — a wired-only rate is
@@ -527,6 +532,7 @@ impl Default for DeviceConfig {
             fn_lock: None,
             keep_os_layout: None,
             reapply_on_reconnect: None,
+            layout_switch: None,
             report_rate: None,
             pointer_speed: None,
             force_sensing: None,
@@ -698,6 +704,8 @@ struct RawDeviceConfig {
     #[serde(default)]
     reapply_on_reconnect: Option<bool>,
     #[serde(default)]
+    layout_switch: Option<LayoutSwitch>,
+    #[serde(default)]
     report_rate: Option<ReportRate>,
     #[serde(default)]
     pointer_speed: Option<PointerSpeed>,
@@ -780,6 +788,7 @@ impl From<RawDeviceConfig> for DeviceConfig {
             fn_lock: raw.fn_lock,
             keep_os_layout: raw.keep_os_layout,
             reapply_on_reconnect: raw.reapply_on_reconnect,
+            layout_switch: raw.layout_switch,
             report_rate: raw.report_rate,
             pointer_speed: raw.pointer_speed,
             force_sensing: raw.force_sensing,

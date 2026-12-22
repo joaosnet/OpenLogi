@@ -4,6 +4,7 @@
 //! native hooks and message pumps are only compiled on Windows.
 
 mod cursor;
+mod input_layout_model;
 mod scroll_direction;
 mod worker;
 
@@ -11,6 +12,8 @@ mod worker;
 pub(crate) mod foreground;
 #[cfg(target_os = "windows")]
 mod hook;
+#[cfg(target_os = "windows")]
+pub(crate) mod input_layout;
 
 #[cfg(target_os = "windows")]
 pub(crate) mod pointer;

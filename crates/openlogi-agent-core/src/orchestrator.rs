@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::Instant;
 
 use openlogi_core::app::ForegroundApp;
 use openlogi_core::binding::{
@@ -51,6 +52,7 @@ use crate::hardware::{
     DeviceAccess, DeviceOp, HardwareContext, KeptOsLayouts, VolatileMouseSettings, WriteOrder,
     show_precision_led, write_pointer_speed_in_background,
 };
+use crate::layout_switch::{LayoutNotice, LayoutSwitcher, LayoutWatch, NoLayoutSwitcher};
 use crate::notices::LowBatteryWatch;
 use crate::observable::ObservableState;
 use crate::pointer_speed::{AppWrite, ReloadChange, SavedSpeed, SpeedMouse, SpeedWrite};
@@ -765,6 +767,11 @@ pub struct Orchestrator {
     observable: Arc<ObservableState>,
     /// Which devices' low batteries have been announced.
     low_battery: LowBatteryWatch,
+    /// The operating system's layout side: nothing until the agent installs
+    /// the real one with [`Self::set_layout_switcher`].
+    layout_switcher: Arc<dyn LayoutSwitcher>,
+    /// The layouts each keyboard had before its connect switch.
+    layout_watch: LayoutWatch,
 }
 
 /// See [`Orchestrator::inventory`] (the field) — the agent-side superset of
@@ -974,12 +981,20 @@ impl Orchestrator {
             shared,
             observable,
             low_battery: LowBatteryWatch::default(),
+            layout_switcher: Arc::new(NoLayoutSwitcher),
+            layout_watch: LayoutWatch::default(),
         };
         orch.rebuild();
         orch.observable
             .set_launch_at_login(orch.config.app_settings.launch_at_login);
         crate::watchers::pointer::set_profile_target(orch.config.app_settings.mouse_profile_target);
         orch
+    }
+
+    /// Install the operating system's layout switcher. Until this is called,
+    /// no keyboard switches the input layout.
+    pub fn set_layout_switcher(&mut self, switcher: Arc<dyn LayoutSwitcher>) {
+        self.layout_switcher = switcher;
     }
 
     /// A cheap clone of the shared `Arc`s to hand to the watchers and hook.
@@ -1692,6 +1707,7 @@ impl Orchestrator {
             self.sync_disabled_keys_policy(dev);
         }
         self.announce_low_batteries(&devices);
+        self.follow_keyboard_layouts(&devices);
         // Before any cookie plan below: a keyboard that goes to sleep or
         // leaves later keeps its byte for the clears and links that name it.
         self.follower_cookies().remember_leads(&devices);
@@ -1836,6 +1852,46 @@ impl Orchestrator {
             .announce(change, &self.config.app_settings)
         {
             debug!(?change, "showing a lock key");
+        }
+    }
+
+    /// Switch the input layout for each keyboard that came online or left since
+    /// the previous inventory, as the keyboard's layout-switch setting says.
+    /// `self.devices` must still be the previous list.
+    fn follow_keyboard_layouts(&mut self, devices: &[AgentDevice]) {
+        let notice = if self.config.app_settings.layout_notices {
+            LayoutNotice::Show {
+                language: self.config.app_settings.language.clone(),
+            }
+        } else {
+            LayoutNotice::Silent
+        };
+        let switcher = Arc::clone(&self.layout_switcher);
+        let now = Instant::now();
+        for device in devices.iter().filter(|device| device.online) {
+            let key = device.config_key.as_str();
+            if self
+                .devices
+                .iter()
+                .any(|old| old.online && old.config_key == key)
+            {
+                continue;
+            }
+            let setting = self.config.layout_switch(key);
+            self.layout_watch
+                .connected(key, &setting, switcher.as_ref(), notice.clone(), now);
+        }
+        for old in self.devices.iter().filter(|old| old.online) {
+            let key = old.config_key.as_str();
+            if devices
+                .iter()
+                .any(|device| device.online && device.config_key == key)
+            {
+                continue;
+            }
+            let setting = self.config.layout_switch(key);
+            self.layout_watch
+                .disconnected(key, &setting, switcher.as_ref(), notice.clone(), now);
         }
     }
 

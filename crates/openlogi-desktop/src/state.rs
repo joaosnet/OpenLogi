@@ -98,6 +98,8 @@ mod force_sensing;
 mod gaming_keys;
 mod host_switch;
 mod inventory;
+mod layout_switch;
+pub(crate) use layout_switch::InputLayoutCatalog;
 mod light;
 mod lighting;
 mod load;
@@ -217,6 +219,8 @@ pub struct AppState {
     /// keyboard setting: the keyboard keeps whatever duration was last
     /// written, and switching this writes nothing.
     duration_steps: DurationSteps,
+    /// The Windows input layouts last read for the keyboard card's choices.
+    input_layouts: layout_switch::InputLayoutCatalog,
     /// Sender to the IPC client thread. The agent owns the hook and device I/O.
     ipc_commands: mpsc::UnboundedSender<crate::services::ipc::Command>,
     /// Camera-consent poll started by an in-app macOS prompt. The app-state
@@ -328,6 +332,7 @@ impl AppState {
             pointer: PointerState::default(),
             lights: LightSession::default(),
             duration_steps: DurationSteps::Short,
+            input_layouts: layout_switch::InputLayoutCatalog::default(),
             disable_keys_reads: DisableKeysReads::default(),
             next_disable_keys_request_id: 0,
             ipc_commands,

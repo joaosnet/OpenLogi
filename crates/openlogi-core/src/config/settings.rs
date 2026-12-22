@@ -321,6 +321,10 @@ pub struct AppSettings {
     /// Windows can run elevated. **On by default.**
     #[serde(default = "default_true")]
     pub elevation_notice: bool,
+    /// Whether the overlay briefly shows the Windows input layout that
+    /// OpenLogi switched to. **On by default.** Only Windows switches layouts.
+    #[serde(default = "default_true")]
+    pub layout_notices: bool,
 }
 
 const SENSITIVITY_MIN: u8 = 1;
@@ -529,6 +533,7 @@ impl Default for AppSettings {
             lock_key_notifications: true,
             animate_desktop_switch: true,
             elevation_notice: true,
+            layout_notices: true,
         }
     }
 }

@@ -98,9 +98,11 @@ pub(super) fn general_page(
     let group = group
         .item(low_battery_notifications_item())
         .item(lock_key_notifications_item());
-    // Only Windows runs elevated and offers a restart out of it.
+    // Only Windows runs elevated, offers a restart out of it, and switches layouts.
     let group = if cfg!(target_os = "windows") {
-        group.item(elevation_notice_item())
+        group
+            .item(layout_notices_item())
+            .item(elevation_notice_item())
     } else {
         group
     };
@@ -218,7 +220,22 @@ fn lock_key_notifications_item() -> SettingItem {
     })
 }
 
-/// The switch for the administrator-mode notice in the main window.
+/// The switch for the notice shown when OpenLogi switches the Windows layout.
+fn layout_notices_item() -> SettingItem {
+    SettingItem::new(
+        tr!("app.layout_notices"),
+        SettingField::switch(
+            |cx| AppState::try_read(cx).is_some_and(|s| s.app_settings().layout_notices),
+            |enabled, cx| {
+                AppState::apply(cx, |state| state.commit_layout_notices(enabled));
+            },
+        ),
+    )
+    .description(tr!("app.layout_notices_description"))
+}
+
+/// The switch for the administrator-mode notice in the main window. It renders
+/// by hand because the stock switch field cannot carry a test selector.
 fn elevation_notice_item() -> SettingItem {
     SettingItem::new(
         tr!("app.elevation_notice"),

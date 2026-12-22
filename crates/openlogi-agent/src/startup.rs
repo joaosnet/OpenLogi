@@ -13,6 +13,8 @@ use futures::stream::{self, Stream};
 use openlogi_agent_core::action_ring::ActionRingManager;
 use openlogi_agent_core::backlight_overlay::BacklightOverlayManager;
 use openlogi_agent_core::event_monitor::EventMonitor;
+#[cfg(target_os = "windows")]
+use openlogi_agent_core::layout_switch::SystemLayoutSwitcher;
 use openlogi_agent_core::observable::ObservableState;
 use openlogi_agent_core::orchestrator::{Orchestrator, SharedHandles};
 use openlogi_agent_core::runtime::scroll::{ScrollInputHandle, ScrollRuntime};
@@ -60,10 +62,10 @@ pub(crate) async fn bootstrap(config: Config, shutdown: ShutdownRequestSender) -
     #[cfg(target_os = "macos")]
     seed_permission_facts(&observable);
     observable.set_elevated(crate::elevation::is_elevated());
-    let orchestrator = Arc::new(Mutex::new(Orchestrator::new(
-        config,
-        Arc::clone(&observable),
-    )));
+    let orchestrator = Orchestrator::new(config, Arc::clone(&observable));
+    #[cfg(target_os = "windows")]
+    let orchestrator = with_system_layouts(orchestrator, &observable);
+    let orchestrator = Arc::new(Mutex::new(orchestrator));
     let shared = orchestrator.lock().await.shared();
     let inputs = InputServices::start(&shared)?;
     let backlight_overlay = BacklightOverlayManager::default();
@@ -380,6 +382,16 @@ pub(crate) fn spawn_state_watchers(
         .boxed(),
     ]);
     (streams, inventory.refresh)
+}
+
+/// Install the real Windows layout switcher on a freshly created orchestrator.
+#[cfg(target_os = "windows")]
+fn with_system_layouts(
+    mut orchestrator: Orchestrator,
+    observable: &Arc<ObservableState>,
+) -> Orchestrator {
+    orchestrator.set_layout_switcher(Arc::new(SystemLayoutSwitcher::new(Arc::clone(observable))));
+    orchestrator
 }
 
 /// Seed the permission facts with non-prompting reads, so a client that

@@ -438,17 +438,34 @@ fn unit_of(key: &str) -> Option<[u8; 4]> {
     u32::from_str_radix(hex, 16).ok().map(u32::to_be_bytes)
 }
 
+/// Fill the route-scoped values of `base` from `other`: the DPI, scroll
+/// resolution, lighting and SmartShift. The winner keeps its effective value on
+/// `route_key`, and where it has none, the loser's effective value fills in.
+///
+/// Split out of [`merge_settings`] because these values are read through the
+/// route's per-link overrides, which the plain field fills below do not consult.
+fn fill_route_scoped(base: &mut DeviceConfig, other: &DeviceConfig, route_key: &str) {
+    if base.effective_dpi(route_key).is_none() {
+        base.dpi = other.effective_dpi(route_key);
+    }
+    if base.effective_scroll_resolution(route_key).is_none() {
+        base.scroll_resolution = other.effective_scroll_resolution(route_key);
+    }
+    if base.effective_lighting(route_key).is_none() {
+        base.lighting = other.effective_lighting(route_key).cloned();
+    }
+    if base.effective_smartshift(route_key).is_none() {
+        base.smartshift = other.effective_smartshift(route_key);
+    }
+}
+
 /// Fold `other` into `base`, where `base` is the winner of any conflict.
 ///
 /// `base` keeps every value it sets. `other` only fills what `base` leaves
 /// unset, so a conflicting value of `other` is dropped. Every field is named
 /// below, so a new `DeviceConfig` field does not compile until it has a rule.
 fn merge_settings(base: &mut DeviceConfig, other: DeviceConfig, route_key: &str) {
-    // The loser's effective values on this route, read before `other` is taken apart.
-    let on_route_dpi = other.effective_dpi(route_key);
-    let on_route_scroll = other.effective_scroll_resolution(route_key);
-    let on_route_lighting = other.effective_lighting(route_key).cloned();
-    let on_route_smartshift = other.effective_smartshift(route_key);
+    fill_route_scoped(base, &other, route_key);
     let DeviceConfig {
         // The winner's flag stands: a loser's `false` never disables an enabled winner.
         enabled: _,
@@ -480,6 +497,7 @@ fn merge_settings(base: &mut DeviceConfig, other: DeviceConfig, route_key: &str)
         fn_lock,
         keep_os_layout,
         reapply_on_reconnect,
+        layout_switch,
         report_rate,
         pointer_speed,
         force_sensing,
@@ -492,20 +510,6 @@ fn merge_settings(base: &mut DeviceConfig, other: DeviceConfig, route_key: &str)
         g_key_profile_names,
     } = other;
 
-    // Route-scoped values: the winner keeps its effective value on this route.
-    // Where it has none, the loser's effective value fills the device default.
-    if base.effective_dpi(route_key).is_none() {
-        base.dpi = on_route_dpi;
-    }
-    if base.effective_scroll_resolution(route_key).is_none() {
-        base.scroll_resolution = on_route_scroll;
-    }
-    if base.effective_lighting(route_key).is_none() {
-        base.lighting = on_route_lighting;
-    }
-    if base.effective_smartshift(route_key).is_none() {
-        base.smartshift = on_route_smartshift;
-    }
     fill_option(&mut base.dpi, dpi);
     fill_option(&mut base.scroll_resolution, scroll_resolution);
     fill_option(&mut base.lighting, lighting);
@@ -528,6 +532,7 @@ fn merge_settings(base: &mut DeviceConfig, other: DeviceConfig, route_key: &str)
     fill_option(&mut base.fn_lock, fn_lock);
     fill_option(&mut base.keep_os_layout, keep_os_layout);
     fill_option(&mut base.reapply_on_reconnect, reapply_on_reconnect);
+    fill_option(&mut base.layout_switch, layout_switch);
     fill_option(&mut base.report_rate, report_rate);
     fill_option(&mut base.pointer_speed, pointer_speed);
     fill_option(&mut base.force_sensing, force_sensing);
@@ -628,6 +633,7 @@ fn settings_conflict(a: &DeviceConfig, b: &DeviceConfig, route_key: &str) -> boo
         fn_lock: a_fn_lock,
         keep_os_layout: a_keep_os_layout,
         reapply_on_reconnect: a_reapply_on_reconnect,
+        layout_switch: a_layout_switch,
         report_rate: a_report_rate,
         pointer_speed: a_pointer_speed,
         force_sensing: a_force_sensing,
@@ -667,6 +673,7 @@ fn settings_conflict(a: &DeviceConfig, b: &DeviceConfig, route_key: &str) -> boo
         fn_lock: b_fn_lock,
         keep_os_layout: b_keep_os_layout,
         reapply_on_reconnect: b_reapply_on_reconnect,
+        layout_switch: b_layout_switch,
         report_rate: b_report_rate,
         pointer_speed: b_pointer_speed,
         force_sensing: b_force_sensing,
@@ -748,6 +755,7 @@ fn settings_conflict(a: &DeviceConfig, b: &DeviceConfig, route_key: &str) -> boo
             a_reapply_on_reconnect.as_ref(),
             b_reapply_on_reconnect.as_ref(),
         )
+        || both_set(a_layout_switch.as_ref(), b_layout_switch.as_ref())
         || both_set(a_report_rate.as_ref(), b_report_rate.as_ref())
         || both_set(a_pointer_speed.as_ref(), b_pointer_speed.as_ref())
         || both_set(a_force_sensing.as_ref(), b_force_sensing.as_ref())

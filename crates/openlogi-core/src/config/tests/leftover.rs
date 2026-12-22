@@ -274,6 +274,49 @@ fn reapply_on_reconnect_folds_into_the_canonical_entry_and_a_conflict_keeps_both
 }
 
 #[test]
+fn layout_switch_folds_into_the_canonical_entry_and_a_conflict_keeps_both() {
+    let setting = LayoutSwitch {
+        enabled: true,
+        on_connect: Some(InputLayoutId::from_raw(0x0409_0409)),
+        on_disconnect: DisconnectLayout::Previous,
+    };
+    let mut first = linked(keyboard([K380, 0, 0], bluetooth_only()));
+    first.layout_switch = Some(setting.clone());
+    let mut config = config_with(vec![(FIRST, first)]);
+
+    let outcome = config.fold_leftovers(&stable(), &canonical());
+
+    assert_eq!(
+        outcome,
+        LeftoverFold::Absorbed {
+            keys: vec![FIRST.into()],
+        }
+    );
+    assert_eq!(
+        config.devices[CANONICAL].layout_switch,
+        Some(setting.clone())
+    );
+
+    // Two leftovers that disagree on the layout switch are both kept and reported.
+    let mut other = linked(keyboard([K380, 0, 0], bluetooth_only()));
+    other.layout_switch = Some(LayoutSwitch {
+        enabled: false,
+        ..setting.clone()
+    });
+    let mut first = linked(keyboard([K380, 0, 0], bluetooth_only()));
+    first.layout_switch = Some(setting);
+    let mut conflicting = config_with(vec![(FIRST, first), (SECOND, other)]);
+
+    let outcome = conflicting.fold_leftovers(&stable(), &canonical());
+
+    assert!(
+        matches!(outcome, LeftoverFold::Ambiguous { ref absorbed, .. } if absorbed.is_empty()),
+        "{outcome:?}"
+    );
+    assert_eq!(keys(&conflicting), vec![FIRST, SECOND]);
+}
+
+#[test]
 fn several_non_conflicting_settled_leftovers_are_all_folded() {
     let mut first = linked(keyboard([K380, 0, 0], bluetooth_only()));
     first.fn_lock = Some(false);

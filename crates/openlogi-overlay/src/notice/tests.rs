@@ -220,3 +220,21 @@ fn a_nameless_device_is_named_by_its_kind_and_a_level_only_reading_shows_no_perc
     assert_eq!(text.device, SharedString::from("Mouse"));
     assert_eq!(text.charge, None);
 }
+
+#[test]
+fn a_layout_switch_card_names_the_layout_and_has_no_charge() {
+    let _locale = crate::tests::LOCALE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let kind = NoticeKind::LayoutSwitched {
+        layout: "English (United States)".to_owned(),
+    };
+    assert_eq!(
+        notice_text(&kind),
+        NoticeText {
+            title: "Windows layout".into(),
+            device: "English (United States)".into(),
+            charge: None,
+        }
+    );
+}
