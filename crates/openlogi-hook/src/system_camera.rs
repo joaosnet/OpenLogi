@@ -45,21 +45,22 @@ pub struct SystemCamera {
     pub connection: CameraConnection,
 }
 
-/// Which cameras have their pair of switch tasks registered.
+/// Which cameras the current user may switch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CameraPermission {
-    /// The [`camera_key`] of every camera that has both switch tasks.
+    /// The [`camera_key`] of every camera whose two switch tasks this user, and
+    /// nobody else but administrators, may start.
     pub cameras: BTreeSet<String>,
 }
 
 impl CameraPermission {
-    /// Whether the switch tasks of `instance_id` are registered.
+    /// Whether the user may switch `instance_id`.
     #[must_use]
     pub fn covers(&self, instance_id: &str) -> bool {
         self.cameras.contains(&camera_key(instance_id))
     }
 
-    /// Whether any camera has its switch tasks registered.
+    /// Whether the user may switch any camera.
     #[must_use]
     pub fn is_given(&self) -> bool {
         !self.cameras.is_empty()
@@ -81,11 +82,13 @@ pub enum CameraError {
     /// The account the permission is for is not a user of this PC.
     #[error("not a user account of this PC")]
     InvalidAccount,
+    /// The administrator did not confirm the account the permission is for.
+    #[error("the account was not confirmed")]
+    AccountNotConfirmed,
     /// A Windows call failed.
     #[error("the Windows camera call failed: {0}")]
     Os(String),
-    /// Several switch tasks were refused. Each entry is one task's failure, in
-    /// the order the tasks were attempted; every task was attempted.
+    /// Windows refused a change to the switch tasks. Each entry is one failure.
     #[error("{}", .0.join("; "))]
     TaskFailures(Vec<String>),
 }
@@ -103,16 +106,20 @@ pub fn system_cameras() -> Vec<SystemCamera> {
     }
 }
 
-/// The cameras whose switch tasks are registered. Empty off Windows.
-#[must_use]
-pub fn camera_permission() -> CameraPermission {
+/// The cameras the current user may switch. Empty off Windows.
+///
+/// # Errors
+///
+/// Fails when Windows cannot say which switch tasks exist or who may start them,
+/// which is not the same as having none.
+pub fn camera_permission() -> Result<CameraPermission, CameraError> {
     #[cfg(target_os = "windows")]
     {
         camera_tasks::permission()
     }
     #[cfg(not(target_os = "windows"))]
     {
-        CameraPermission::default()
+        Ok(CameraPermission::default())
     }
 }
 
@@ -122,7 +129,7 @@ pub fn camera_permission() -> CameraPermission {
 /// # Errors
 ///
 /// Fails off Windows, when `instance_id` is not a physical camera, or when its
-/// switch tasks are not registered.
+/// switch tasks are not registered for the current user.
 pub fn request_camera_power(instance_id: &str, power: CameraPower) -> Result<(), CameraError> {
     #[cfg(target_os = "windows")]
     {
@@ -152,12 +159,15 @@ pub fn camera_account() -> Option<String> {
 
 /// Registers the switch tasks of each listed camera, which only the user `account`
 /// (from [`camera_account`]) and administrators can then start. Needs administrator
-/// rights; ids that are not connected physical cameras are skipped.
+/// rights; ids that are not connected physical cameras are skipped. When the process
+/// runs as someone else, it first asks on screen whether `account` is the right one.
+/// A camera has one permitted user: allowing it for another replaces the first.
 ///
 /// # Errors
 ///
-/// Fails off Windows, when `account` is not a user, or when Windows refuses to
-/// register a task or to limit it to `account`.
+/// Fails off Windows, when `account` is not a user or is not confirmed, or when
+/// Windows refuses to register a task or to limit it to `account`. The tasks that
+/// existed before are then put back; one that cannot be is part of the error.
 pub fn allow_camera_switching(cameras: &[String], account: &str) -> Result<(), CameraError> {
     #[cfg(target_os = "windows")]
     {
@@ -183,26 +193,6 @@ pub fn remove_camera_switching() -> Result<(), CameraError> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        Err(CameraError::Unsupported)
-    }
-}
-
-/// Deletes the off and on switch tasks of the listed cameras only, leaving other
-/// tasks and the folder alone. Used to undo an allow that failed part-way. Needs
-/// administrator rights. A missing folder counts as success.
-///
-/// # Errors
-///
-/// Fails off Windows, or when Windows refuses to delete a task. Every task is
-/// tried before the first error is returned.
-pub fn forget_camera_switching(cameras: &[String]) -> Result<(), CameraError> {
-    #[cfg(target_os = "windows")]
-    {
-        camera_tasks::forget(cameras)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = cameras;
         Err(CameraError::Unsupported)
     }
 }

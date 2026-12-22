@@ -684,9 +684,11 @@ device is on, the press turns them all off.
 
 Turning a camera off disables the device in Windows, which needs administrator
 rights. Windows asks once, when you allow it in the desktop app; OpenLogi then
-registers scheduled tasks that do it without asking again. Only the Windows
-user who allowed it, and administrators, can start those tasks. The OpenLogi
-Camera is allowed and removed separately.
+registers scheduled tasks that do it without asking again. Only administrators
+and the Windows user the permission is for can start those tasks. When another
+administrator approves the request, OpenLogi names that user and asks for a
+confirmation first. A camera has one permitted user: allowing it from another
+account replaces the first. The OpenLogi Camera is allowed and removed separately.
 
 ### Payload actions
 

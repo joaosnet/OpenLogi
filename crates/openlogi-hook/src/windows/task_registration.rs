@@ -18,14 +18,15 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::TaskScheduler::{
-    ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_ENUM_HIDDEN, TASK_LOGON_SERVICE_ACCOUNT,
-    TaskScheduler,
+    IRegisteredTask, ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_ENUM_HIDDEN,
+    TASK_LOGON_SERVICE_ACCOUNT, TaskScheduler,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{BSTR, Error as WindowsError};
 
 use super::account::canonical_sid;
 use super::camera_tasks::task_leaf;
+use super::task_transaction::{TaskState, TaskStore, replace_all};
 use crate::system_camera::CameraError;
 
 /// The folder every switch task lives in, as Task Scheduler names it.
@@ -152,77 +153,116 @@ fn openlogi_folder(service: &ITaskService) -> Result<ITaskFolder, CameraError> {
 
 /// Registers every `(full task path, task XML)` pair in the camera folder, as
 /// SYSTEM, startable only by the user `account` (a canonical SID) besides
-/// administrators. An existing task of the same name is replaced. Every task is
-/// attempted and every refusal is reported, as one entry of
-/// [`CameraError::TaskFailures`].
+/// administrators. An existing task of the same name is replaced. When one task is
+/// refused, all of them go back to what they were before the call.
 pub(crate) fn register_tasks(
     tasks: Vec<(String, String)>,
     account: String,
 ) -> Result<(), CameraError> {
-    on_task_thread(move || register_on_thread(&tasks, &account))
+    on_task_thread(move || {
+        let dacl = task_sddl(&account);
+        let tasks = tasks
+            .into_iter()
+            .map(|(name, xml)| match task_leaf(&name) {
+                Some(leaf) => Ok((
+                    leaf.to_owned(),
+                    TaskState {
+                        xml,
+                        dacl: dacl.clone(),
+                    },
+                )),
+                None => Err(CameraError::Os(format!(
+                    "{name}: the task is outside the camera folder"
+                ))),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let service = connect()?;
+        let folder = CameraFolder(camera_folder(&service)?);
+        replace_all(&folder, &tasks, |dacl| {
+            only_account_may_start(dacl, &account)
+        })
+        .map_err(CameraError::TaskFailures)
+    })
 }
 
-fn register_on_thread(tasks: &[(String, String)], account: &str) -> Result<(), CameraError> {
-    let service = connect()?;
-    let folder = camera_folder(&service)?;
-    let mut failures = Vec::new();
-    for (name, xml) in tasks {
-        match task_leaf(name) {
-            Some(leaf) => {
-                if let Err(failure) = register_one(&folder, leaf, xml, account) {
-                    failures.push(failure);
-                }
-            }
-            None => failures.push(format!("{name}: the task is outside the camera folder")),
-        }
-    }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(CameraError::TaskFailures(failures))
-    }
-}
+/// The live camera folder.
+struct CameraFolder(ITaskFolder);
 
-/// Registers one task `leaf` in `folder` from its XML, as SYSTEM, then sets its
-/// descriptor again and reads it back. Replacing a task can keep the descriptor it
-/// had, so the read decides: a task that anyone else may start is deleted and
-/// reported as a failure.
-fn register_one(folder: &ITaskFolder, leaf: &str, xml: &str, account: &str) -> Result<(), String> {
-    let sddl = task_sddl(account);
-    // SAFETY: `folder` is a live task folder; the BSTRs and VARIANTs are owned
-    // values alive for the call. The user id is SYSTEM with the service-account
-    // logon type, so no password is passed.
-    let task = unsafe {
-        folder.RegisterTask(
-            &BSTR::from(leaf),
-            &BSTR::from(xml),
-            TASK_CREATE_OR_UPDATE.0,
-            &VARIANT::from("SYSTEM"),
-            &VARIANT::default(),
-            TASK_LOGON_SERVICE_ACCOUNT,
-            &VARIANT::from(sddl.as_str()),
-        )
-    }
-    .map_err(|error| task_failure(leaf, &error))?;
-    // SAFETY: `task` is the live registered task just returned; the BSTR is an
-    // owned value alive for the call and flags 0 is the only value.
-    let secured = unsafe { task.SetSecurityDescriptor(&BSTR::from(sddl.as_str()), 0) }
+impl TaskStore for CameraFolder {
+    fn read(&self, leaf: &str) -> Result<Option<TaskState>, String> {
+        // SAFETY: plain query on a live folder with a fresh BSTR argument.
+        let task = match unsafe { self.0.GetTask(&BSTR::from(leaf)) } {
+            Ok(task) => task,
+            Err(error) if means_absent(&error) => return Ok(None),
+            Err(error) => return Err(task_failure(leaf, &error)),
+        };
         // SAFETY: `task` is live and only read here.
-        .and_then(|()| unsafe { task.GetSecurityDescriptor(DACL_SECURITY_INFORMATION) })
-        .map_err(|error| task_failure(leaf, &error))
-        .and_then(|dacl| {
-            if only_account_may_start(&dacl.to_string(), account) {
-                Ok(())
-            } else {
-                Err(format!("{leaf}: Windows did not keep the task permissions"))
-            }
-        });
-    secured.map_err(|failure| {
-        // SAFETY: deletes only the task registered above, by its own name.
-        match unsafe { folder.DeleteTask(&BSTR::from(leaf), 0) } {
-            Ok(()) => failure,
-            Err(error) => format!("{failure}; not deleted: {}", task_failure(leaf, &error)),
+        unsafe { task.Xml() }
+            .and_then(|xml| {
+                Ok(Some(TaskState {
+                    xml: xml.to_string(),
+                    dacl: task_dacl(&task)?,
+                }))
+            })
+            .map_err(|error| task_failure(leaf, &error))
+    }
+
+    /// Registers the task as SYSTEM, then sets its access list again: replacing a
+    /// task can keep the one it had.
+    fn write(&self, leaf: &str, task: &TaskState) -> Result<(), String> {
+        // SAFETY: the folder is live; the BSTRs and VARIANTs are owned values alive
+        // for the call. The user id is SYSTEM with the service-account logon type,
+        // so no password is passed.
+        unsafe {
+            self.0.RegisterTask(
+                &BSTR::from(leaf),
+                &BSTR::from(task.xml.as_str()),
+                TASK_CREATE_OR_UPDATE.0,
+                &VARIANT::from("SYSTEM"),
+                &VARIANT::default(),
+                TASK_LOGON_SERVICE_ACCOUNT,
+                &VARIANT::from(task.dacl.as_str()),
+            )
         }
+        // SAFETY: the registered task just returned is live; the BSTR is an owned
+        // value alive for the call and flags 0 is the only value.
+        .and_then(|registered| unsafe {
+            registered.SetSecurityDescriptor(&BSTR::from(task.dacl.as_str()), 0)
+        })
+        .map_err(|error| task_failure(leaf, &error))
+    }
+
+    fn delete(&self, leaf: &str) -> Result<(), String> {
+        // SAFETY: the folder is live and the name is an owned value; flags 0 is the
+        // only value.
+        unsafe { self.0.DeleteTask(&BSTR::from(leaf), 0) }
+            .map_err(|error| task_failure(leaf, &error))
+    }
+}
+
+/// The access list of `task`, as SDDL text.
+fn task_dacl(task: &IRegisteredTask) -> windows::core::Result<String> {
+    // SAFETY: plain read of a live task.
+    unsafe { task.GetSecurityDescriptor(DACL_SECURITY_INFORMATION) }.map(|dacl| dacl.to_string())
+}
+
+/// The names of the camera folder's tasks that only the user `account`, besides
+/// administrators, may start. Empty when the folder does not exist; an error when
+/// it or one of its tasks cannot be read.
+pub(crate) fn tasks_startable_by(account: String) -> Result<Vec<String>, CameraError> {
+    on_task_thread(move || {
+        let service = connect()?;
+        let Some(folder) = existing_camera_folder(&service)? else {
+            return Ok(Vec::new());
+        };
+        let mut startable = Vec::new();
+        for task in folder_tasks(&folder)? {
+            let dacl = task_dacl(&task).map_err(|error| os_error(&error))?;
+            if only_account_may_start(&dacl, &account) {
+                startable.push(task_name(&task)?);
+            }
+        }
+        Ok(startable)
     })
 }
 
@@ -290,31 +330,23 @@ pub(crate) fn check_task_xml(xml: &str) -> Result<(), CameraError> {
     })
 }
 
-/// Deletes every task of the camera folder whose full path `selected` accepts,
-/// then lists the folder again: success means none of them is left. A folder that
-/// does not exist is success; a folder that cannot be read is a failure. Every
-/// task is attempted and every refusal is reported.
-pub(crate) fn delete_tasks(
-    selected: impl Fn(&str) -> bool + Send + 'static,
-) -> Result<(), CameraError> {
-    on_task_thread(move || {
+/// Deletes every task of the camera folder, then lists the folder again: success
+/// means none of them is left. A folder that does not exist is success; a folder
+/// that cannot be read is a failure. Every task is attempted and every refusal is
+/// reported.
+pub(crate) fn delete_tasks() -> Result<(), CameraError> {
+    on_task_thread(|| {
         let service = connect()?;
-        let Some(folder) = existing_camera_folder(&service)? else {
+        let Some(folder) = existing_camera_folder(&service)?.map(CameraFolder) else {
             return Ok(());
         };
-        let chosen = |leaf: &String| selected(&format!("{CAMERA_FOLDER}\\{leaf}"));
-        let mut failures = Vec::new();
-        for leaf in task_leaves(&folder)?.into_iter().filter(chosen) {
-            // SAFETY: `folder` is live and the name is an owned value; flags 0 is
-            // the only value.
-            if let Err(error) = unsafe { folder.DeleteTask(&BSTR::from(leaf.as_str()), 0) } {
-                failures.push(task_failure(&leaf, &error));
-            }
-        }
+        let mut failures: Vec<String> = task_leaves(&folder.0)?
+            .iter()
+            .filter_map(|leaf| folder.delete(leaf).err())
+            .collect();
         if failures.is_empty() {
-            failures = task_leaves(&folder)?
+            failures = task_leaves(&folder.0)?
                 .into_iter()
-                .filter(chosen)
                 .map(|leaf| format!("{leaf}: the task is still registered"))
                 .collect();
         }
@@ -336,16 +368,16 @@ fn existing_camera_folder(service: &ITaskService) -> Result<Option<ITaskFolder>,
     }
 }
 
-/// Whether `error` says that a task folder does not exist, as opposed to a folder
-/// that could not be read.
+/// Whether `error` says that a task or a task folder does not exist, as opposed to
+/// one that could not be read.
 fn means_absent(error: &WindowsError) -> bool {
     [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]
         .into_iter()
         .any(|absent| error.code() == absent.to_hresult())
 }
 
-/// The names of every task in `folder`, hidden ones included.
-fn task_leaves(folder: &ITaskFolder) -> Result<Vec<String>, CameraError> {
+/// Every task in `folder`, hidden ones included.
+fn folder_tasks(folder: &ITaskFolder) -> Result<Vec<IRegisteredTask>, CameraError> {
     // SAFETY: plain read of a live folder.
     let tasks = unsafe { folder.GetTasks(TASK_ENUM_HIDDEN.0) }.map_err(|error| os_error(&error))?;
     // SAFETY: plain read of a live collection.
@@ -353,15 +385,21 @@ fn task_leaves(folder: &ITaskFolder) -> Result<Vec<String>, CameraError> {
     (1..=count)
         .map(|index| {
             // SAFETY: the collection is live, counts from 1, and `index` is in range.
-            unsafe {
-                tasks
-                    .get_Item(&VARIANT::from(index))
-                    .and_then(|task| task.Name())
-            }
-            .map(|name| name.to_string())
-            .map_err(|error| os_error(&error))
+            unsafe { tasks.get_Item(&VARIANT::from(index)) }.map_err(|error| os_error(&error))
         })
         .collect()
+}
+
+fn task_name(task: &IRegisteredTask) -> Result<String, CameraError> {
+    // SAFETY: plain read of a live task.
+    unsafe { task.Name() }
+        .map(|name| name.to_string())
+        .map_err(|error| os_error(&error))
+}
+
+/// The names of every task in `folder`, hidden ones included.
+fn task_leaves(folder: &ITaskFolder) -> Result<Vec<String>, CameraError> {
+    folder_tasks(folder)?.iter().map(task_name).collect()
 }
 
 /// Deletes the camera folder `\OpenLogi\Camera`, and nothing else. Call it only

@@ -1,7 +1,7 @@
 //! The scheduled tasks that switch one camera off or on: their names, their XML,
-//! and reading the folder and running them with `schtasks.exe`. Registering and
-//! deleting them is `task_registration`, through the Task Scheduler COM API, so
-//! the XML never touches disk and a failed read is never taken for an empty folder.
+//! and starting them with `schtasks.exe`. Registering, listing and deleting them is
+//! `task_registration`, through the Task Scheduler COM API, so the XML never touches
+//! disk and a failed read is never taken for an empty folder.
 //!
 //! Every task runs as SYSTEM and runs only `pnputil.exe` with fixed arguments;
 //! the agent later only starts one by name. Nothing here runs a task.
@@ -115,39 +115,21 @@ fn xml_escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// The permission described by the output of `schtasks /query /fo csv /nh`.
-///
-/// A camera counts only when both of its tasks are listed. Lines that are not
-/// task rows of the folder are ignored; the other columns are never read.
+/// The permission given by the task names `leaves`. A camera counts only when both
+/// of its tasks are listed; every other name is ignored.
 #[must_use]
-pub(crate) fn permission_from_listing(csv: &str) -> CameraPermission {
-    let mut off = BTreeSet::new();
-    let mut on = BTreeSet::new();
-    for path in task_paths(csv) {
-        let Some(name) = path.strip_prefix(TASK_FOLDER) else {
-            continue;
-        };
-        if let Some(key) = name.strip_prefix("off-").filter(|key| is_key(key)) {
-            off.insert(key.to_owned());
-        } else if let Some(key) = name.strip_prefix("on-").filter(|key| is_key(key)) {
-            on.insert(key.to_owned());
-        }
-    }
+fn permission_from_leaves(leaves: &[String]) -> CameraPermission {
+    let keys = |prefix: &str| -> BTreeSet<String> {
+        leaves
+            .iter()
+            .filter_map(|leaf| leaf.strip_prefix(prefix))
+            .filter(|key| is_key(key))
+            .map(str::to_owned)
+            .collect()
+    };
     CameraPermission {
-        cameras: off.intersection(&on).cloned().collect(),
+        cameras: keys("off-").intersection(&keys("on-")).cloned().collect(),
     }
-}
-
-/// The task paths, as quoted in the first column of each listed row.
-fn task_paths(csv: &str) -> Vec<&str> {
-    csv.lines()
-        .filter_map(|line| {
-            let rest = line.strip_prefix('"')?;
-            let end = rest.find('"')?;
-            Some(&rest[..end])
-        })
-        .filter(|path| path.starts_with(TASK_FOLDER))
-        .collect()
 }
 
 /// Whether `text` is exactly 16 lowercase hex digits.
@@ -190,31 +172,21 @@ fn run(program: &Path, arguments: &[&str]) -> Option<Output> {
         .ok()
 }
 
-/// The switch tasks registered now. Nothing when the folder is missing.
-pub(crate) fn permission() -> CameraPermission {
-    let Some(schtasks) = system_tool("schtasks.exe") else {
-        return CameraPermission::default();
-    };
-    match query_folder(&schtasks) {
-        Some(output) if output.status.success() => {
-            permission_from_listing(&String::from_utf8_lossy(&output.stdout))
-        }
-        _ => CameraPermission::default(),
-    }
-}
-
-/// Lists the folder's tasks as CSV.
-fn query_folder(schtasks: &Path) -> Option<Output> {
-    run(
-        schtasks,
-        &["/query", "/fo", "csv", "/nh", "/tn", TASK_FOLDER],
-    )
+/// The cameras this user may switch now. Tasks that anyone else may start, or that
+/// belong to another user, do not count, so the app asks for the permission again.
+pub(crate) fn permission() -> Result<CameraPermission, CameraError> {
+    let account = account::current_account_sid()
+        .ok_or_else(|| CameraError::Os("the current Windows user is unknown".to_owned()))?;
+    task_registration::tasks_startable_by(account).map(|leaves| permission_from_leaves(&leaves))
 }
 
 /// Starts the switch task of one physical camera.
 pub(crate) fn request(instance_id: &str, power: CameraPower) -> Result<(), CameraError> {
     if !valid_instance_id(instance_id) || !is_physical(instance_id) {
         return Err(CameraError::InvalidCamera);
+    }
+    if !permission()?.covers(instance_id) {
+        return Err(CameraError::NotAllowed);
     }
     let schtasks = system_tool("schtasks.exe")
         .ok_or_else(|| CameraError::Os("schtasks.exe was not found".to_owned()))?;
@@ -229,7 +201,8 @@ pub(crate) fn request(instance_id: &str, power: CameraPower) -> Result<(), Camer
 }
 
 /// Registers the off and on tasks of every listed camera that is connected now, for
-/// the user `account` only.
+/// the user `account` only. An `account` other than the administrator running this is
+/// named on screen first, because it came from the program that asked.
 pub(crate) fn allow(cameras: &[String], account: &str) -> Result<(), CameraError> {
     let account = account::user_account(account).ok_or(CameraError::InvalidAccount)?;
     let present = system_cameras();
@@ -251,7 +224,11 @@ pub(crate) fn allow(cameras: &[String], account: &str) -> Result<(), CameraError
     if tasks.is_empty() {
         return Err(CameraError::InvalidCamera);
     }
-    task_registration::register_tasks(tasks, account)
+    if account::current_account_sid().as_ref() != Some(&account.sid) && !account::confirm(&account)
+    {
+        return Err(CameraError::AccountNotConfirmed);
+    }
+    task_registration::register_tasks(tasks, account.sid)
 }
 
 /// Whether `camera` is the device named by `wanted`, ignoring ASCII case.
@@ -262,27 +239,11 @@ fn same_id(camera: &SystemCamera, wanted: &str) -> bool {
 /// Deletes every task under the folder, then the empty folder itself. A missing
 /// folder is success. A folder that cannot be deleted is logged and left alone.
 pub(crate) fn remove() -> Result<(), CameraError> {
-    task_registration::delete_tasks(|_| true)?;
+    task_registration::delete_tasks()?;
     if let Err(error) = task_registration::remove_camera_folder() {
         tracing::debug!(%error, "the empty camera task folder was not deleted");
     }
     Ok(())
-}
-
-/// Deletes only the off and on tasks of `cameras` (matched by ASCII case-insensitive
-/// name), leaving the other tasks and the folder alone. Used to undo a failed allow.
-pub(crate) fn forget(cameras: &[String]) -> Result<(), CameraError> {
-    let cameras = cameras.to_vec();
-    task_registration::delete_tasks(move |path| owned_by_any(path, &cameras))
-}
-
-/// Whether `path` is the off or on task of one of `cameras`.
-fn owned_by_any(path: &str, cameras: &[String]) -> bool {
-    cameras.iter().any(|camera| {
-        [CameraPower::Off, CameraPower::On]
-            .into_iter()
-            .any(|power| task_name(camera, power).eq_ignore_ascii_case(path))
-    })
 }
 
 #[cfg(test)]
@@ -360,46 +321,38 @@ mod tests {
         assert_eq!(task_leaf("\\Other\\on-x"), None);
     }
 
+    fn leaves(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
     #[test]
-    fn listing_with_the_portuguese_sample_finds_the_pair() {
+    fn a_camera_with_both_tasks_is_permitted() {
         let key = camera_key(ID);
-        let csv = format!(
-            "\"\\OpenLogi\\Camera\\off-{key}\",\"N/A\",\"Pronto\"\n\
-             \"\\OpenLogi\\Camera\\on-{key}\",\"N/A\",\"Pronto\"\n"
-        );
-        let permission = permission_from_listing(&csv);
+        let permission = permission_from_leaves(&[format!("off-{key}"), format!("on-{key}")]);
         assert!(permission.covers(ID));
         assert_eq!(permission.cameras.len(), 1);
     }
 
     #[test]
     fn a_half_pair_is_not_a_permission() {
-        let key = camera_key(ID);
-        let csv = format!("\"\\OpenLogi\\Camera\\off-{key}\",\"N/A\",\"Pronto\"\n");
-        assert!(!permission_from_listing(&csv).is_given());
+        let half = [format!("off-{}", camera_key(ID))];
+        assert!(!permission_from_leaves(&half).is_given());
     }
 
     #[test]
-    fn garbage_and_empty_listings_give_no_permission() {
-        assert!(!permission_from_listing("").is_given());
-        assert!(
-            !permission_from_listing("garbage\n\"x\"\n\"\\Other\\off-0123456789abcdef\"")
-                .is_given()
-        );
-        let upper = format!(
-            "\"\\OpenLogi\\Camera\\off-{}\"\n\"\\OpenLogi\\Camera\\on-{}\"",
-            camera_key(ID).to_uppercase(),
-            camera_key(ID).to_uppercase()
-        );
-        assert!(
-            !permission_from_listing(&upper).is_given(),
-            "keys are lowercase"
-        );
-        let short = "\"\\OpenLogi\\Camera\\off-0123\"\n\"\\OpenLogi\\Camera\\on-0123\"";
-        assert!(
-            !permission_from_listing(short).is_given(),
-            "keys are 16 digits"
-        );
+    fn names_that_are_no_switch_task_give_no_permission() {
+        for names in [
+            &[][..],
+            &["readme", "off", "on-"],
+            // Keys are 16 lowercase digits.
+            &["off-0123456789ABCDEF", "on-0123456789ABCDEF"],
+            &["off-0123", "on-0123"],
+        ] {
+            assert!(
+                !permission_from_leaves(&leaves(names)).is_given(),
+                "{names:?}"
+            );
+        }
     }
 
     /// The XML a real switch task is registered with, for one instance id.
@@ -441,28 +394,5 @@ mod tests {
             task_registration::check_task_xml(&broken).is_err(),
             "a bare & is not well-formed XML"
         );
-    }
-
-    #[test]
-    fn task_paths_keep_only_the_folder_rows() {
-        let csv = "\"\\OpenLogi\\Camera\\on-0123456789abcdef\",\"N/A\"\n\"\\Other\\x\",\"N/A\"\nnot a row\n";
-        assert_eq!(
-            task_paths(csv),
-            vec!["\\OpenLogi\\Camera\\on-0123456789abcdef"]
-        );
-    }
-
-    #[test]
-    fn forget_selects_only_the_tasks_of_the_listed_cameras() {
-        let listed = [ID.to_owned()];
-        let off = task_name(ID, CameraPower::Off);
-        let on = task_name(ID, CameraPower::On);
-        assert!(owned_by_any(&off, &listed));
-        assert!(owned_by_any(&on, &listed));
-        assert!(owned_by_any(&on.to_ascii_uppercase(), &listed));
-        let other = task_name("USB\\VID_046D&PID_0825\\A", CameraPower::Off);
-        assert!(!owned_by_any(&other, &listed));
-        assert!(!owned_by_any("\\OpenLogi\\Camera\\readme", &listed));
-        assert!(!owned_by_any(&off, &[]));
     }
 }

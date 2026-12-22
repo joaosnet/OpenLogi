@@ -65,8 +65,8 @@ pub use session::{SessionStart, mark_logon_session};
 mod system_camera;
 pub use system_camera::{
     CameraConnection, CameraError, CameraPermission, CameraPower, SystemCamera,
-    allow_camera_switching, camera_account, camera_key, camera_permission, forget_camera_switching,
-    remove_camera_switching, request_camera_power, system_cameras,
+    allow_camera_switching, camera_account, camera_key, camera_permission, remove_camera_switching,
+    request_camera_power, system_cameras,
 };
 
 mod elevate;

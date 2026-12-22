@@ -30,6 +30,7 @@ pub(crate) mod microphone;
 pub(crate) mod session;
 #[cfg(target_os = "windows")]
 pub(crate) mod task_registration;
+mod task_transaction;
 
 #[cfg(target_os = "windows")]
 pub(crate) mod pointer;

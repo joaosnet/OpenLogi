@@ -23,9 +23,9 @@
 use std::path::{Path, PathBuf};
 
 use openlogi_hook::{
-    CameraError, CameraSourceState, allow_camera_switching, camera_permission, camera_source_state,
-    forget_camera_switching, install_camera_source, remove_camera_source, remove_camera_switching,
-    system_cameras, write_camera_report,
+    CameraError, CameraSourceState, allow_camera_switching, camera_source_state,
+    install_camera_source, remove_camera_source, remove_camera_switching, system_cameras,
+    write_camera_report,
 };
 
 /// The subcommand word that selects this mode.
@@ -112,13 +112,9 @@ trait Steps {
     fn is_elevated(&self) -> bool;
     /// The instance ids of the cameras listed now.
     fn camera_ids(&self) -> Vec<String>;
-    /// Whether the switch tasks of `id` are already registered.
-    fn is_permitted(&self, id: &str) -> bool;
-    /// Registers the switch tasks of `ids` for the user `account`. Every refused
-    /// task is one entry of the error, so each becomes its own report line.
+    /// Registers the switch tasks of `ids` for the user `account`, or changes none.
+    /// Every entry of the error becomes its own report line.
     fn allow_tasks(&self, ids: &[String], account: &str) -> Result<(), Vec<String>>;
-    /// Deletes the switch tasks of `ids` only.
-    fn forget_tasks(&self, ids: &[String]) -> Result<(), String>;
     /// Removes every switch task OpenLogi registered.
     fn remove_tasks(&self) -> Result<(), String>;
     /// Whether the camera source is supported and installed.
@@ -148,19 +144,11 @@ impl Steps for Machine {
             .collect()
     }
 
-    fn is_permitted(&self, id: &str) -> bool {
-        camera_permission().covers(id)
-    }
-
     fn allow_tasks(&self, ids: &[String], account: &str) -> Result<(), Vec<String>> {
         allow_camera_switching(ids, account).map_err(|error| match error {
             CameraError::TaskFailures(failures) => failures,
             other => vec![other.to_string()],
         })
-    }
-
-    fn forget_tasks(&self, ids: &[String]) -> Result<(), String> {
-        forget_camera_switching(ids).map_err(|error| error.to_string())
     }
 
     fn remove_tasks(&self) -> Result<(), String> {
@@ -232,42 +220,23 @@ fn report_line(verb: &str, step: &str, error: &str) -> String {
     format!("{verb}\t{step}\t{error}")
 }
 
-/// Registers the switch tasks of `ids` for the user `account`.
-///
-/// Rollback rule: a failed allow leaves nothing new behind. The switch tasks of
-/// an id are removed again when this request was the one that registered them,
-/// meaning the id was not permitted before the run. A failed rollback is reported
-/// as a `rollback` line, and the exit code still names the step that failed first.
+/// Registers the switch tasks of `ids` for the user `account`. A failed allow puts
+/// the earlier tasks back by itself, so there is nothing to undo here.
 fn allow_request(
     steps: &impl Steps,
     verb: &str,
     ids: &[String],
     account: &str,
 ) -> (Vec<String>, i32) {
-    let new_ids: Vec<String> = ids
-        .iter()
-        .filter(|id| !steps.is_permitted(id))
-        .cloned()
-        .collect();
-    let Err(failures) = steps.allow_tasks(ids, account) else {
-        return (Vec::new(), EXIT_OK);
-    };
-    let mut lines = failures
-        .iter()
-        .map(|failure| report_line(verb, "tasks", failure))
-        .collect();
-    roll_back_tasks(steps, verb, &new_ids, &mut lines);
-    (lines, EXIT_TASKS_FAILED)
-}
-
-/// Deletes the switch tasks that this request registered. Nothing to delete is
-/// success, and a failure is reported as a `rollback` line.
-fn roll_back_tasks(steps: &impl Steps, verb: &str, new_ids: &[String], lines: &mut Vec<String>) {
-    if new_ids.is_empty() {
-        return;
-    }
-    if let Err(error) = steps.forget_tasks(new_ids) {
-        lines.push(report_line(verb, "rollback", &error));
+    match steps.allow_tasks(ids, account) {
+        Ok(()) => (Vec::new(), EXIT_OK),
+        Err(failures) => (
+            failures
+                .iter()
+                .map(|failure| report_line(verb, "tasks", failure))
+                .collect(),
+            EXIT_TASKS_FAILED,
+        ),
     }
 }
 
@@ -353,9 +322,7 @@ mod tests {
         state: CameraSourceState,
         dll: Option<PathBuf>,
         ids: Vec<String>,
-        permitted: Vec<String>,
         allow_error: Vec<String>,
-        forget_error: Option<String>,
         remove_tasks_error: Option<String>,
         install_error: Option<String>,
         remove_source_error: Option<String>,
@@ -372,9 +339,7 @@ mod tests {
                     r"C:\Program Files\OpenLogi\openlogi_camera_source.dll",
                 )),
                 ids: vec!["cam-1".to_owned()],
-                permitted: Vec::new(),
                 allow_error: Vec::new(),
-                forget_error: None,
                 remove_tasks_error: None,
                 install_error: None,
                 remove_source_error: None,
@@ -417,10 +382,6 @@ mod tests {
             self.ids.clone()
         }
 
-        fn is_permitted(&self, id: &str) -> bool {
-            self.permitted.iter().any(|permitted| permitted == id)
-        }
-
         fn allow_tasks(&self, ids: &[String], account: &str) -> Result<(), Vec<String>> {
             assert_eq!(account, ACCOUNT, "the tasks are for the user who asked");
             self.log(format!("allow:{}", ids.join(",")));
@@ -432,11 +393,6 @@ mod tests {
             } else {
                 Err(self.allow_error.clone())
             }
-        }
-
-        fn forget_tasks(&self, ids: &[String]) -> Result<(), String> {
-            self.log(format!("forget:{}", ids.join(",")));
-            outcome(self.forget_error.as_deref())
         }
 
         fn remove_tasks(&self) -> Result<(), String> {
@@ -585,25 +541,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_task_registration_rolls_back_only_the_cameras_it_added() {
-        let fake = Fake {
-            allow_error: vec!["denied".to_owned()],
-            permitted: vec!["cam-1".to_owned()],
-            ids: vec!["cam-1".to_owned(), "cam-2".to_owned()],
-            ..Fake::fresh()
-        };
-        assert_eq!(answer_with(allow(), &fake), EXIT_TASKS_FAILED);
-        assert!(fake.calls().contains(&"forget:cam-2".to_owned()));
-        assert!(
-            fake.calls()
-                .iter()
-                .all(|call| !call.starts_with("forget:cam-1")),
-            "a camera that was already permitted keeps its tasks"
-        );
-        assert_eq!(fake.report(), vec!["allow\ttasks\tdenied".to_owned()]);
-    }
-
-    #[test]
     fn a_failed_source_install_is_undone_and_leaves_the_tasks_alone() {
         let fake = Fake {
             install_error: Some("copy failed".to_owned()),
@@ -615,7 +552,7 @@ mod tests {
             EXIT_SOURCE_FAILED
         );
         assert_eq!(fake.calls().last(), Some(&"remove-source".to_owned()));
-        assert!(!fake.calls().iter().any(|call| call.starts_with("forget:")));
+        assert!(!fake.calls().contains(&"remove-tasks".to_owned()));
         assert_eq!(
             fake.report(),
             vec![
@@ -636,23 +573,6 @@ mod tests {
             EXIT_SOURCE_FAILED
         );
         assert!(!fake.calls().contains(&"remove-source".to_owned()));
-    }
-
-    #[test]
-    fn a_failed_rollback_is_reported_as_its_own_line() {
-        let fake = Fake {
-            allow_error: vec!["denied".to_owned()],
-            forget_error: Some("the task is busy".to_owned()),
-            ..Fake::fresh()
-        };
-        assert_eq!(answer_with(allow(), &fake), EXIT_TASKS_FAILED);
-        assert_eq!(
-            fake.report(),
-            vec![
-                "allow\ttasks\tdenied".to_owned(),
-                "allow\trollback\tthe task is busy".to_owned(),
-            ]
-        );
     }
 
     #[test]

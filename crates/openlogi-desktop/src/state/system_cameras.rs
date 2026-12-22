@@ -31,7 +31,11 @@ pub type CameraReader = fn() -> (Vec<SystemCamera>, CameraPermission);
 
 /// The real reader: asks Windows for the cameras and the permission.
 fn read_system() -> (Vec<SystemCamera>, CameraPermission) {
-    (system_cameras(), camera_permission())
+    let permission = camera_permission().unwrap_or_else(|error| {
+        warn!(%error, "the camera permission could not be read");
+        CameraPermission::default()
+    });
+    (system_cameras(), permission)
 }
 
 /// Reads whether the OpenLogi camera source is installed. The default reads the
