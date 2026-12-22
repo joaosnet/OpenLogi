@@ -297,9 +297,11 @@ fn sole_account(dacl: &str) -> Option<String> {
     account
 }
 
-/// Whether `sid` has the form of a local, domain or Microsoft Entra account, which no
-/// built-in group has. The name is not looked up: that fails for a domain account while
-/// the domain cannot be reached, and its task must stay.
+/// Whether `sid` has the form of a local, domain or Microsoft Entra account, which the
+/// groups of every Windows computer, such as `Users`, do not have. A domain group or a
+/// custom local group has it too, but OpenLogi never registers a task for one. The name
+/// is not looked up: that fails for a domain account while the domain cannot be reached,
+/// and its task must stay.
 fn is_account(sid: &str) -> bool {
     ["S-1-5-21-", "S-1-12-1-"]
         .iter()
