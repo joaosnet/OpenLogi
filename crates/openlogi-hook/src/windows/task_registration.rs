@@ -273,7 +273,8 @@ const DACL_SECURITY_INFORMATION: i32 = 4;
 
 /// The one account that a DACL in SDDL text lets read and start the task, when it admits
 /// nobody else but administrators and SYSTEM. Every entry must be understood: anything
-/// that is not a plain allow entry of a known identity gives `None`.
+/// that is not a plain allow entry of a known identity gives `None`, and so does a
+/// built-in group such as everyone who is signed in.
 fn sole_account(dacl: &str) -> Option<String> {
     let mut account = None;
     for ace in dacl.split('(').skip(1) {
@@ -285,7 +286,8 @@ fn sole_account(dacl: &str) -> Option<String> {
         if sid == ADMINISTRATORS || sid == SYSTEM {
             continue;
         }
-        if access_mask(rights) != Some(READ_AND_START)
+        if !is_account(&sid)
+            || access_mask(rights) != Some(READ_AND_START)
             || account.as_ref().is_some_and(|known| *known != sid)
         {
             return None;
@@ -293,6 +295,15 @@ fn sole_account(dacl: &str) -> Option<String> {
         account = Some(sid);
     }
     account
+}
+
+/// Whether `sid` has the form of a local, domain or Microsoft Entra account, which no
+/// built-in group has. The name is not looked up: that fails for a domain account while
+/// the domain cannot be reached, and its task must stay.
+fn is_account(sid: &str) -> bool {
+    ["S-1-5-21-", "S-1-12-1-"]
+        .iter()
+        .any(|prefix| sid.starts_with(prefix))
 }
 
 /// The access mask of an SDDL rights field: a hexadecimal number or a run of the
@@ -476,6 +487,25 @@ mod tests {
                 assert_eq!(sole_account(&dacl), None, "{dacl}");
             }
         }
+    }
+
+    /// A group alone is not one user. An earlier version registered its tasks for `IU`,
+    /// everyone who is signed in.
+    #[test]
+    fn a_descriptor_for_a_group_alone_is_refused() {
+        for group in ["IU", "WD", "AU", "BU", "S-1-5-4", "S-1-1-0", "S-1-5-32-545"] {
+            for rights in ["FRFX", "0x1200a9"] {
+                let dacl = format!("D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;{rights};;;{group})");
+                assert_eq!(sole_account(&dacl), None, "{dacl}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_microsoft_entra_account_is_one_user() {
+        let account = "S-1-12-1-1000000001-1000000002-1000000003-1000000004";
+        let sddl = task_sddl(account);
+        assert_eq!(sole_account(&sddl).as_deref(), Some(account));
     }
 
     #[test]
