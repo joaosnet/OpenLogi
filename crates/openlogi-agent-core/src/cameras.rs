@@ -154,6 +154,15 @@ pub enum SwitchOutcome {
     Failed,
 }
 
+/// Something that holds the real camera open and must let go before it is
+/// switched off.
+pub trait CameraUser: Send + Sync {
+    /// The real camera is about to be turned off: release it now.
+    fn hold(&self);
+    /// The real camera may be used again.
+    fn resume(&self);
+}
+
 /// The settings and UI language a press reads, as last configured.
 #[derive(Clone, Debug, Default)]
 struct Snapshot {
@@ -173,6 +182,8 @@ pub struct CameraSwitch {
     gate: Mutex<()>,
     /// Whether a held notice is on the board, so the watcher need not look.
     held: AtomicBool,
+    /// Holds the real camera open, when a virtual camera uses it.
+    user: Mutex<Option<Arc<dyn CameraUser>>>,
 }
 
 impl CameraSwitch {
@@ -193,7 +204,14 @@ impl CameraSwitch {
             snapshot: Mutex::new(Snapshot::default()),
             gate: Mutex::new(()),
             held: AtomicBool::new(false),
+            user: Mutex::new(None),
         }
+    }
+
+    /// Sets the user that holds the real camera. Until it is set, nothing is
+    /// held or resumed.
+    pub fn set_camera_user(&self, user: Arc<dyn CameraUser>) {
+        *self.user.lock().unwrap_or_else(PoisonError::into_inner) = Some(user);
     }
 
     /// The new settings and UI language. Cheap (no system call): it may run under
@@ -269,6 +287,9 @@ impl CameraSwitch {
             .filter(|camera| power_of(camera) != Some(goal))
             .map(|camera| camera.id.clone())
             .collect();
+        if goal == CameraPower::Off {
+            self.user_hold();
+        }
         let mut asked = Vec::new();
         let mut refused = Vec::new();
         for id in &pending {
@@ -288,6 +309,15 @@ impl CameraSwitch {
             self.settle(all, &asked, goal)
         };
         let settled = refused.is_empty() && all_at_goal(&latest, &ids, goal);
+        // The real camera may be used again when the targets came on, or when
+        // turning them off failed and they are all still on.
+        let resume = match goal {
+            CameraPower::On => settled,
+            CameraPower::Off => all_at_goal(&latest, &ids, CameraPower::On),
+        };
+        if resume {
+            self.user_resume();
+        }
 
         let mut memory = self.memory.load();
         match goal {
@@ -504,6 +534,30 @@ impl CameraSwitch {
         self.held.store(false, Ordering::SeqCst);
     }
 
+    /// Tells the camera user to release the real camera, if one is set.
+    fn user_hold(&self) {
+        let user = self
+            .user
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(user) = user {
+            user.hold();
+        }
+    }
+
+    /// Tells the camera user the real camera may be used again, if one is set.
+    fn user_resume(&self) {
+        let user = self
+            .user
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(user) = user {
+            user.resume();
+        }
+    }
+
     fn snapshot_guard(&self) -> MutexGuard<'_, Snapshot> {
         self.snapshot.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -516,7 +570,7 @@ impl CameraSwitch {
         self.gate.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs [`Self::check_held`] every [`HELD_CHECK_INTERVAL`] while a held notice is up.
+    /// Runs [`Self::check_held`] every `HELD_CHECK_INTERVAL` while a held notice is up.
     /// Ends when the agent's runtime does.
     pub async fn watch_held(self: Arc<Self>) {
         let mut ticker = tokio::time::interval(HELD_CHECK_INTERVAL);

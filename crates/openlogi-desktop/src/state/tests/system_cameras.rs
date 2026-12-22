@@ -3,20 +3,23 @@
 //! runner, and never read the real devices or start an elevated process.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use gpui::{AppContext as _, TestAppContext};
-use openlogi_core::config::{CameraTargets, ChosenCamera, Config};
+use openlogi_core::config::{
+    CameraPlaceholder, CameraTargets, ChosenCamera, Config, ImageFit, PlaceholderFallback,
+};
 use openlogi_hook::{
-    CameraConnection, CameraPermission, CameraPower, ElevateError, ElevatedRun, SystemCamera,
-    camera_key,
+    CameraConnection, CameraPermission, CameraPower, CameraSourceState, ElevateError, ElevatedRun,
+    SystemCamera, camera_key,
 };
 
 use crate::services::assets::AssetResolver;
 use crate::state::system_cameras::{CameraRequestOutcome, ElevatedRunner, run_camera_request};
 use crate::state::{
-    AppState, CameraPermissionRequest, CameraRow, CameraStatus, ChoiceStatus, Sources, StateEvent,
-    camera_rows,
+    AppState, CameraPermissionRequest, CameraRow, CameraStatus, ChoiceStatus, ImageFile, Sources,
+    StateEvent, camera_rows,
 };
 
 /// An elevated runner that records its arguments and always gives `answer`.
@@ -287,4 +290,164 @@ fn a_permission_change_runs_the_runner_and_then_reads_the_cameras_again(cx: &mut
         assert_eq!(state.cameras(), [camera("a", "Webcam", true)].as_slice());
         assert!(state.camera_access().is_given());
     });
+}
+
+/// The camera source state a fake read returns.
+fn fixed_source_reader() -> CameraSourceState {
+    CameraSourceState::Installed
+}
+
+/// A permission change also reads the camera source, and the source state it
+/// reports is stored for the Privacy page.
+#[gpui::test]
+fn a_permission_change_also_reads_the_camera_source(cx: &mut TestAppContext) {
+    let runner: Arc<dyn ElevatedRunner> =
+        FakeRunner::answering(Ok(ElevatedRun::Finished { exit_code: 0 }));
+    cx.update(|cx| {
+        let (commands, _) = tokio::sync::mpsc::unbounded_channel();
+        let state = cx.new(|_| {
+            AppState::new(Sources::in_memory(
+                Config::ephemeral(),
+                &AssetResolver::new(),
+                commands,
+            ))
+        });
+        AppState::set_global(state, cx);
+        AppState::update(cx, |state, _| {
+            state.set_camera_runner(runner);
+            state.set_camera_reader(fixed_reader);
+            state.set_camera_source_reader(fixed_source_reader);
+        });
+        AppState::request_camera_permission(cx, CameraPermissionRequest::Remove);
+    });
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let state = AppState::try_read(cx).expect("the state is set");
+        assert_eq!(state.camera_source(), CameraSourceState::Installed);
+        assert_eq!(state.placeholder_image_file(), None);
+    });
+}
+
+#[test]
+fn the_virtual_camera_switch_is_stored_and_reported() {
+    let mut state = state();
+
+    assert_eq!(
+        state.commit_virtual_camera_enabled(true),
+        [StateEvent::SettingsChanged]
+    );
+    assert!(state.app_settings().privacy.virtual_camera.enabled);
+    assert_eq!(
+        state.commit_virtual_camera_enabled(true),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(
+        state.commit_virtual_camera_enabled(false),
+        [StateEvent::SettingsChanged]
+    );
+    assert!(!state.app_settings().privacy.virtual_camera.enabled);
+}
+
+#[test]
+fn the_virtual_camera_source_is_stored_and_can_go_back_to_the_first_camera() {
+    let mut state = state();
+
+    assert_eq!(
+        state.commit_virtual_camera_source(Some(chosen("a", "Webcam"))),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(
+        state.app_settings().privacy.virtual_camera.source,
+        Some(chosen("a", "Webcam"))
+    );
+    assert_eq!(
+        state.commit_virtual_camera_source(None),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(state.app_settings().privacy.virtual_camera.source, None);
+}
+
+#[test]
+fn the_placeholder_is_stored_and_reported() {
+    let mut state = state();
+
+    assert_eq!(
+        state.commit_camera_placeholder(CameraPlaceholder::Black),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(
+        state.app_settings().privacy.virtual_camera.placeholder,
+        CameraPlaceholder::Black
+    );
+    assert_eq!(
+        state.commit_camera_placeholder(CameraPlaceholder::Black),
+        [StateEvent::SettingsChanged]
+    );
+}
+
+#[test]
+fn the_placeholder_fallback_is_stored_and_reported() {
+    let mut state = state();
+
+    assert_eq!(
+        state.commit_placeholder_fallback(PlaceholderFallback::Image),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(
+        state.app_settings().privacy.virtual_camera.fallback,
+        PlaceholderFallback::Image
+    );
+    assert_eq!(
+        state.commit_placeholder_fallback(PlaceholderFallback::Image),
+        [StateEvent::SettingsChanged]
+    );
+}
+
+#[test]
+fn the_placeholder_image_is_stored_and_a_missing_file_is_flagged() {
+    let mut state = state();
+    let present = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+    let missing = PathBuf::from("openlogi-no-such-placeholder-image.png");
+
+    assert_eq!(
+        state.commit_placeholder_image(Some(present.clone())),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(
+        state.app_settings().privacy.virtual_camera.image,
+        Some(present)
+    );
+    assert_eq!(state.placeholder_image_file(), Some(ImageFile::Present));
+
+    assert_eq!(
+        state.commit_placeholder_image(Some(missing.clone())),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(state.placeholder_image_file(), Some(ImageFile::Missing));
+
+    assert_eq!(
+        state.commit_placeholder_image(None),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(state.app_settings().privacy.virtual_camera.image, None);
+    assert_eq!(state.placeholder_image_file(), None);
+}
+
+#[test]
+fn the_image_fit_is_stored_and_reported() {
+    let mut state = state();
+
+    assert_eq!(
+        state.commit_image_fit(ImageFit::Whole),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(
+        state.app_settings().privacy.virtual_camera.fit,
+        ImageFit::Whole
+    );
+    assert_eq!(
+        state.commit_image_fit(ImageFit::Whole),
+        [StateEvent::SettingsChanged]
+    );
 }

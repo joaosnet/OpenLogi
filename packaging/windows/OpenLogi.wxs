@@ -14,6 +14,7 @@
       AgentExeFile  path to the signed openlogi-agent exe to package
       OverlayExeFile path to the signed openlogi-overlay exe to package
       CliExeFile    path to the signed openlogi (CLI) exe to package
+      CameraDllFile path to the signed openlogi_camera_source DLL to package
       IconFile      optional override for the app .ico (Add/Remove Programs
                     entry); defaults to the committed design/icon/openlogi.ico
                     below, so the release workflow needs no extra define
@@ -139,6 +140,9 @@
              `openlogi-agent.exe` when the pipe is absent (agent_binary_path()
              in openlogi-desktop's ipc_client.rs) — the name must match exactly. -->
         <File Id="OpenLogiAgentExe" Name="openlogi-agent.exe" Source="$(var.AgentExeFile)" KeyPath="yes" />
+        <!-- The virtual camera source the agent registers from its own folder;
+             it must sit beside the agent. Not a KeyPath: the agent's file is. -->
+        <File Id="OpenLogiCameraSourceDll" Name="openlogi_camera_source.dll" Source="$(var.CameraDllFile)" />
       </Component>
       <Component Id="OverlayExecutable">
         <!-- Warm, non-activating GPUI host for the Actions Ring. -->

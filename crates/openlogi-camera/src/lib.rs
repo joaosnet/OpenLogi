@@ -65,6 +65,12 @@ pub use capture_macos::{
 #[cfg(target_os = "windows")]
 mod com_windows;
 
+mod virtual_camera;
+pub use virtual_camera::{VirtualCamera, VirtualCameraError, create_virtual_camera};
+
+#[cfg(target_os = "windows")]
+mod virtual_camera_windows;
+
 #[cfg(target_os = "windows")]
 mod capture_windows;
 #[cfg(target_os = "windows")]

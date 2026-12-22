@@ -31,6 +31,7 @@ pub mod remembered;
 pub mod runtime;
 #[cfg(test)]
 mod test_support;
+pub mod virtual_camera;
 pub mod watchers;
 
 pub use dpi::{DpiCycleState, DpiCycles};

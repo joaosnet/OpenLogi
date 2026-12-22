@@ -60,7 +60,8 @@ pub use layout_switch::{
 };
 pub use leftover::{Leftover, LeftoverFold, LeftoverWinner, NotALeftover};
 pub use privacy::{
-    CameraTargets, ChosenCamera, ChosenMicrophone, MicrophoneTargets, PrivacySettings,
+    CameraPlaceholder, CameraTargets, ChosenCamera, ChosenMicrophone, ImageFit, MicrophoneTargets,
+    PlaceholderFallback, PrivacySettings, VirtualCameraSettings,
 };
 pub use revision::ConfigRevision;
 pub use settings::LightSettings;

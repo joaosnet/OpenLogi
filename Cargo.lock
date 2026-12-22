@@ -6026,6 +6026,7 @@ dependencies = [
  "opener",
  "openlogi-agent-core",
  "openlogi-camera",
+ "openlogi-camera-feed",
  "openlogi-core",
  "openlogi-device",
  "openlogi-fixture",
@@ -6059,6 +6060,7 @@ dependencies = [
  "gethostname",
  "image",
  "objc2-core-media-io",
+ "openlogi-camera-feed",
  "openlogi-core",
  "openlogi-device",
  "openlogi-device-registry",
@@ -6135,6 +6137,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "openlogi-camera-feed"
+version = "0.9.0"
+
+[[package]]
+name = "openlogi-camera-source"
+version = "0.9.0"
+dependencies = [
+ "openlogi-camera-feed",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
+]
+
+[[package]]
 name = "openlogi-cli"
 version = "0.9.0"
 dependencies = [
@@ -6208,6 +6223,7 @@ dependencies = [
  "opener",
  "openlogi-assets",
  "openlogi-camera",
+ "openlogi-camera-feed",
  "openlogi-core",
  "openlogi-device",
  "openlogi-fixture",

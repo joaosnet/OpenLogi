@@ -1,24 +1,29 @@
 //! Privacy settings page: which microphones and cameras the mute and turn-off
-//! actions affect, the devices chosen for them, camera permission, and the
-//! notice behaviour. Windows only, because only Windows can mute or switch
-//! them off.
+//! actions affect, the devices chosen for them, camera permission, the virtual
+//! camera's "when the camera is off" choices, and the notice behaviour. Windows
+//! only, because only Windows can mute or switch them off.
+
+use std::path::{Path, PathBuf};
 
 use gpui::{
-    Anchor, App, Context, InteractiveElement as _, ParentElement, SharedString, Styled as _, Window,
+    Anchor, App, Context, InteractiveElement as _, ObjectFit, ParentElement, PathPromptOptions,
+    SharedString, Styled as _, StyledImage as _, Window,
 };
+use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Icon;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui_kit::component::switch::Switch;
 use openlogi_core::config::{
-    CameraTargets, ChosenCamera, ChosenMicrophone, MicrophoneTargets, PrivacySettings,
+    CameraPlaceholder, CameraTargets, ChosenCamera, ChosenMicrophone, ImageFit, MicrophoneTargets,
+    PlaceholderFallback, PrivacySettings, VirtualCameraSettings,
 };
-use openlogi_hook::CameraPermission;
+use openlogi_hook::{CameraPermission, CameraSourceState};
 
 use super::AppState;
 use crate::state::{
-    CameraPermissionRequest, CameraRow, CameraStatus, ChoiceStatus, MicrophoneRow,
-    MicrophoneStatus, camera_rows, microphone_rows,
+    CameraPermissionRequest, CameraRow, CameraStatus, ChoiceStatus, ImageFile, MicrophoneRow,
+    MicrophoneStatus, StateEvents, camera_rows, microphone_rows,
 };
 use crate::ui::components::control_button;
 
@@ -42,6 +47,10 @@ struct PrivacyView {
     cameras: Vec<CameraRow>,
     /// The camera permission read at the last camera read.
     camera_access: CameraPermission,
+    /// Whether the OpenLogi camera source is installed, as the last read found it.
+    source: CameraSourceState,
+    /// Whether the chosen placeholder image is on disk, as the last check found it.
+    image_file: Option<ImageFile>,
 }
 
 impl PrivacyView {
@@ -53,6 +62,8 @@ impl PrivacyView {
                 microphones: Vec::new(),
                 cameras: Vec::new(),
                 camera_access: CameraPermission::default(),
+                source: CameraSourceState::NotInstalled,
+                image_file: None,
             },
             |state| {
                 let privacy = state.app_settings().privacy.clone();
@@ -64,6 +75,8 @@ impl PrivacyView {
                         state.camera_access(),
                     ),
                     camera_access: state.camera_access().clone(),
+                    source: state.camera_source(),
+                    image_file: state.placeholder_image_file(),
                     privacy,
                 }
             },
@@ -86,6 +99,7 @@ pub(super) fn privacy_page(cx: &App) -> SettingPage {
     }
 
     let cameras = cameras_group(&view);
+    let virtual_camera = virtual_camera_group(&view);
 
     let behavior = SettingGroup::new()
         .title(tr!("privacy.behavior"))
@@ -116,6 +130,7 @@ pub(super) fn privacy_page(cx: &App) -> SettingPage {
         .resettable(false)
         .group(microphones)
         .group(cameras)
+        .group(virtual_camera)
         .group(behavior)
 }
 
@@ -440,16 +455,406 @@ where
     .description(description)
 }
 
+/// The "When the camera is off" group: the virtual camera switch, and below it,
+/// only while the switch is on, the physical camera, what to show, and the image
+/// settings when an image is shown.
+fn virtual_camera_group(view: &PrivacyView) -> SettingGroup {
+    let settings = &view.privacy.virtual_camera;
+    let mut group = SettingGroup::new()
+        .title(tr!("privacy.when_camera_off"))
+        .item(virtual_camera_switch_item(view.source));
+    if !settings.enabled {
+        return group;
+    }
+    group = group
+        .item(use_camera_item(connected_cameras(&view.cameras)))
+        .item(choice_item(tr!("privacy.show"), show_field()));
+    if settings.placeholder == CameraPlaceholder::LastFrame {
+        group = group.item(choice_item(tr!("privacy.no_last_image"), fallback_field()));
+    }
+    if shows_image(settings) {
+        let preview = match view.image_file {
+            Some(ImageFile::Present) => settings.image.clone(),
+            Some(ImageFile::Missing) | None => None,
+        };
+        group = group
+            .item(image_item(settings.image.as_deref(), view.image_file))
+            .item(choice_item(tr!("privacy.image_fit"), fit_field()))
+            .item(preview_item(preview, settings.fit));
+    }
+    group
+}
+
+/// Whether the virtual camera shows the chosen image: when the placeholder is the
+/// image, or when the last frame is shown and the fallback is the image.
+#[must_use]
+fn shows_image(settings: &VirtualCameraSettings) -> bool {
+    match settings.placeholder {
+        CameraPlaceholder::Image => true,
+        CameraPlaceholder::LastFrame => settings.fallback == PlaceholderFallback::Image,
+        CameraPlaceholder::Black => false,
+    }
+}
+
+/// The description under the virtual camera switch. Without the source installed
+/// the switch cannot be turned on, and on Windows 10 or older the reason is that.
+#[must_use]
+fn virtual_camera_description(source: CameraSourceState) -> SharedString {
+    match source {
+        CameraSourceState::Unsupported => tr!("privacy.virtual_camera_needs_windows_11"),
+        CameraSourceState::NotInstalled | CameraSourceState::Installed => {
+            tr!("privacy.virtual_camera_description")
+        }
+    }
+}
+
+/// The virtual camera switch. It is disabled only while the camera source is
+/// not installed and the setting is off, so a switch that is on can always be turned off.
+fn virtual_camera_switch_item(source: CameraSourceState) -> SettingItem {
+    let installed = source == CameraSourceState::Installed;
+    SettingItem::new(
+        tr!("privacy.virtual_camera"),
+        SettingField::render(move |_, _, cx| {
+            let enabled = AppState::try_read(cx)
+                .is_some_and(|state| state.app_settings().privacy.virtual_camera.enabled);
+            gpui::div()
+                .debug_selector(|| "privacy-virtual-camera-switch".into())
+                .child(
+                    Switch::new("privacy-virtual-camera-switch")
+                        .accessibility_label(tr!("privacy.virtual_camera"))
+                        .checked(enabled)
+                        .disabled(!installed && !enabled)
+                        .on_click(move |checked: &bool, _, cx| {
+                            AppState::apply(cx, |state| {
+                                state.commit_virtual_camera_enabled(*checked)
+                            });
+                        }),
+                )
+        }),
+    )
+    .description(virtual_camera_description(source))
+}
+
+/// The connected cameras, the ones the virtual camera can show.
+fn connected_cameras(cameras: &[CameraRow]) -> Vec<CameraRow> {
+    cameras
+        .iter()
+        .filter(|row| row.status == CameraStatus::Connected)
+        .cloned()
+        .collect()
+}
+
+/// The connected camera the virtual camera shows: the saved choice when it is
+/// connected, otherwise the first connected camera.
+fn selected_camera<'a>(
+    saved: Option<&ChosenCamera>,
+    connected: &'a [CameraRow],
+) -> Option<&'a CameraRow> {
+    saved
+        .and_then(|choice| connected.iter().find(|row| row.id == choice.id))
+        .or_else(|| connected.first())
+}
+
+/// The physical camera the virtual camera shows. With no connected camera it
+/// explains why and offers no choice.
+fn use_camera_item(connected: Vec<CameraRow>) -> SettingItem {
+    if connected.is_empty() {
+        return SettingItem::new(
+            tr!("privacy.use_camera"),
+            SettingField::render(|_, _, _| gpui::div()),
+        )
+        .description(tr!("privacy.no_cameras"));
+    }
+    SettingItem::new(
+        tr!("privacy.use_camera"),
+        SettingField::render(move |_, _, cx| {
+            let saved = AppState::try_read(cx)
+                .and_then(|state| state.app_settings().privacy.virtual_camera.source.clone());
+            let selected = selected_camera(saved.as_ref(), &connected);
+            let label = selected.map_or_else(
+                || tr!("privacy.no_cameras"),
+                |row| SharedString::from(row.name.clone()),
+            );
+            let selected_id = selected.map(|row| row.id.clone());
+            gpui::div()
+                .debug_selector(|| "privacy-virtual-camera-source".into())
+                .child(
+                    control_button("privacy-virtual-camera-source-button")
+                        .label(label)
+                        .dropdown_menu_with_anchor(
+                            Anchor::TopRight,
+                            camera_source_menu(connected.clone(), selected_id),
+                        ),
+                )
+        }),
+    )
+}
+
+/// The menu of connected cameras, the one the virtual camera shows checked.
+fn camera_source_menu(
+    connected: Vec<CameraRow>,
+    selected: Option<String>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    move |menu, _window, _cx| {
+        connected.iter().fold(menu, |menu, row| {
+            let choice = ChosenCamera {
+                id: row.id.clone(),
+                name: row.name.clone(),
+            };
+            let checked = selected.as_deref() == Some(row.id.as_str());
+            menu.item(
+                PopupMenuItem::new(SharedString::from(row.name.clone()))
+                    .checked(checked)
+                    .on_click(move |_, _, cx| {
+                        AppState::apply(cx, |state| {
+                            state.commit_virtual_camera_source(Some(choice.clone()))
+                        });
+                    }),
+            )
+        })
+    }
+}
+
+/// A dropdown over a fixed set of choices in the virtual camera settings.
+#[derive(Clone, Copy)]
+struct ChoiceField<T: 'static> {
+    /// The test hook on the dropdown's container.
+    selector: &'static str,
+    /// Every choice, in menu order.
+    options: &'static [T],
+    /// Reads the current choice from the virtual camera settings.
+    read: fn(&VirtualCameraSettings) -> T,
+    /// The name of a choice, as the dropdown and its menu show it.
+    label: fn(T) -> SharedString,
+    /// Stores the choice picked from the menu.
+    commit: fn(&mut AppState, T) -> StateEvents,
+}
+
+/// The "Show" choice: the last frame, the chosen image, or black.
+fn show_field() -> ChoiceField<CameraPlaceholder> {
+    ChoiceField {
+        selector: "privacy-virtual-camera-show",
+        options: &[
+            CameraPlaceholder::LastFrame,
+            CameraPlaceholder::Image,
+            CameraPlaceholder::Black,
+        ],
+        read: |settings| settings.placeholder,
+        label: show_label,
+        commit: AppState::commit_camera_placeholder,
+    }
+}
+
+/// The name of a "Show" choice.
+fn show_label(placeholder: CameraPlaceholder) -> SharedString {
+    match placeholder {
+        CameraPlaceholder::LastFrame => tr!("privacy.show_last_image"),
+        CameraPlaceholder::Image => tr!("privacy.show_chosen_image"),
+        CameraPlaceholder::Black => tr!("privacy.show_black"),
+    }
+}
+
+/// The choice for when there is no last image: black or the chosen image.
+fn fallback_field() -> ChoiceField<PlaceholderFallback> {
+    ChoiceField {
+        selector: "privacy-virtual-camera-fallback",
+        options: &[PlaceholderFallback::Black, PlaceholderFallback::Image],
+        read: |settings| settings.fallback,
+        label: fallback_label,
+        commit: AppState::commit_placeholder_fallback,
+    }
+}
+
+/// The name of a fallback choice.
+fn fallback_label(fallback: PlaceholderFallback) -> SharedString {
+    match fallback {
+        PlaceholderFallback::Black => tr!("privacy.show_black"),
+        PlaceholderFallback::Image => tr!("privacy.show_chosen_image"),
+    }
+}
+
+/// The choice for how the image fills the frame: fill it, or fit the whole image.
+fn fit_field() -> ChoiceField<ImageFit> {
+    ChoiceField {
+        selector: "privacy-image-fit",
+        options: &[ImageFit::Fill, ImageFit::Whole],
+        read: |settings| settings.fit,
+        label: fit_label,
+        commit: AppState::commit_image_fit,
+    }
+}
+
+/// The name of a fit choice.
+fn fit_label(fit: ImageFit) -> SharedString {
+    match fit {
+        ImageFit::Fill => tr!("privacy.fit_fill"),
+        ImageFit::Whole => tr!("privacy.fit_whole"),
+    }
+}
+
+/// A row with a dropdown over `field`'s choices. The current choice is read from
+/// the state when the row is drawn.
+fn choice_item<T>(title: SharedString, field: ChoiceField<T>) -> SettingItem
+where
+    T: Copy + Default + PartialEq + 'static,
+{
+    SettingItem::new(
+        title,
+        SettingField::render(move |_, _, cx| {
+            let current = AppState::try_read(cx).map_or_else(T::default, |state| {
+                (field.read)(&state.app_settings().privacy.virtual_camera)
+            });
+            gpui::div()
+                .debug_selector(move || field.selector.into())
+                .child(
+                    control_button(format!("{}-button", field.selector))
+                        .label((field.label)(current))
+                        .dropdown_menu_with_anchor(Anchor::TopRight, choice_menu(field, current)),
+                )
+        }),
+    )
+}
+
+/// The menu of a dropdown over `field`'s choices, the current one checked.
+fn choice_menu<T>(
+    field: ChoiceField<T>,
+    current: T,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static
+where
+    T: Copy + PartialEq + 'static,
+{
+    move |menu, _window, _cx| {
+        field.options.iter().copied().fold(menu, |menu, option| {
+            menu.item(
+                PopupMenuItem::new((field.label)(option))
+                    .checked(current == option)
+                    .on_click(move |_, _, cx| {
+                        AppState::apply(cx, |state| (field.commit)(state, option));
+                    }),
+            )
+        })
+    }
+}
+
+/// The chosen image's row. Its title is the file name, or that no image is
+/// chosen. The button opens the file picker. A chosen file that is missing gets a
+/// warning under the button.
+fn image_item(image: Option<&Path>, file: Option<ImageFile>) -> SettingItem {
+    let title = image
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .map_or_else(
+            || tr!("privacy.no_image_chosen"),
+            |name| SharedString::from(name.to_owned()),
+        );
+    let missing = file == Some(ImageFile::Missing);
+    SettingItem::new(
+        title,
+        SettingField::render(move |_, _, cx| {
+            let mut field = gpui::div().flex().flex_col().gap_1().items_end().child(
+                gpui::div()
+                    .debug_selector(|| "privacy-image-choose".into())
+                    .child(
+                        control_button("privacy-image-choose-button")
+                            .label(tr!("privacy.choose_image"))
+                            .on_click(move |_, _, cx| choose_image(cx)),
+                    ),
+            );
+            if missing {
+                field = field.child(
+                    gpui::div()
+                        .debug_selector(|| "privacy-image-missing".into())
+                        .text_color(crate::ui::theme::palette(cx).text_warning)
+                        .child(tr!("privacy.image_missing")),
+                );
+            }
+            field
+        }),
+    )
+}
+
+/// Open the file picker for one file and store it as the placeholder image. The
+/// picker has no extension filter, so a file that is not a PNG or JPEG is ignored.
+fn choose_image(cx: &mut App) {
+    let picked = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: None,
+    });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = picked.await else {
+            return;
+        };
+        let Some(path) = paths
+            .into_iter()
+            .next()
+            .filter(|path| is_supported_image(path))
+        else {
+            return;
+        };
+        cx.update(|cx| {
+            AppState::apply(cx, |state| state.commit_placeholder_image(Some(path)));
+        });
+    })
+    .detach();
+}
+
+/// Whether a file has an extension the placeholder accepts. The check ignores
+/// case, so `PHOTO.JPG` passes.
+fn is_supported_image(path: &Path) -> bool {
+    const IMAGE_EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            IMAGE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+        })
+}
+
+/// How the image fills the preview: `Fill` crops it to the frame, `Whole` shows
+/// all of it.
+fn object_fit(fit: ImageFit) -> ObjectFit {
+    match fit {
+        ImageFit::Fill => ObjectFit::Cover,
+        ImageFit::Whole => ObjectFit::Contain,
+    }
+}
+
+/// The preview of the placeholder image, 16:9 on black, with its caption. `image`
+/// is the file to show, and `None` when there is no file that can be shown.
+fn preview_item(image: Option<PathBuf>, fit: ImageFit) -> SettingItem {
+    SettingItem::new(
+        tr!("privacy.preview_caption"),
+        SettingField::render(move |_, _, _| {
+            let mut frame = gpui::div()
+                .debug_selector(|| "privacy-image-preview".into())
+                .w(gpui::px(240.))
+                .h(gpui::px(135.))
+                .bg(gpui::black());
+            if let Some(path) = image.clone() {
+                frame = frame.child(gpui::img(path).size_full().object_fit(object_fit(fit)));
+            }
+            frame
+        }),
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
-    use openlogi_core::config::{CameraTargets, ChosenMicrophone, Config, MicrophoneTargets};
+    use openlogi_core::config::{
+        CameraPlaceholder, CameraTargets, ChosenMicrophone, Config, MicrophoneTargets,
+        PlaceholderFallback, PrivacySettings,
+    };
     use openlogi_hook::{
-        CameraConnection, CameraPermission, CameraPower, Microphone, MicrophoneConnection,
-        MuteState, SystemCamera, camera_key,
+        CameraConnection, CameraPermission, CameraPower, CameraSourceState, Microphone,
+        MicrophoneConnection, MuteState, SystemCamera, camera_key,
     };
 
     use super::super::{SettingsPage, SettingsView};
+    use super::{is_supported_image, shows_image, virtual_camera_description};
     use crate::services::assets::AssetResolver;
     use crate::services::i18n::LOCALE_LOCK;
     use crate::state::{AppState, Sources};
@@ -628,5 +1033,292 @@ mod tests {
         assert!(visual.debug_bounds("privacy-camera-1").is_some());
         assert!(visual.debug_bounds("privacy-camera-allow-1").is_some());
         assert!(visual.debug_bounds("privacy-camera-allow-0").is_none());
+    }
+
+    /// Opens Settings on the Privacy page in a window 1600 pixels tall, with one
+    /// connected camera, the camera source state, and the virtual camera choices
+    /// injected. The image, when given, is checked on disk as it is chosen.
+    fn open_virtual_camera(
+        cx: &mut TestAppContext,
+        source: CameraSourceState,
+        enabled: bool,
+        placeholder: CameraPlaceholder,
+        fallback: PlaceholderFallback,
+        image: Option<PathBuf>,
+    ) -> VisualTestContext {
+        rust_i18n::set_locale("en");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::ui::theme::register_builtin_themes(cx);
+            let (commands, _) = tokio::sync::mpsc::unbounded_channel();
+            let state = cx.new(|_| {
+                AppState::new(Sources::in_memory(
+                    Config::ephemeral(),
+                    &AssetResolver::new(),
+                    commands,
+                ))
+            });
+            AppState::set_global(state, cx);
+            AppState::apply(cx, |state| {
+                state.set_system_cameras(
+                    vec![camera("a", "Webcam", true)],
+                    CameraPermission::default(),
+                )
+            });
+            AppState::apply(cx, |state| state.set_virtual_camera_status(source, None));
+            AppState::apply(cx, |state| state.commit_virtual_camera_enabled(enabled));
+            AppState::apply(cx, |state| state.commit_camera_placeholder(placeholder));
+            AppState::apply(cx, |state| state.commit_placeholder_fallback(fallback));
+            if let Some(image) = image {
+                AppState::apply(cx, |state| state.commit_placeholder_image(Some(image)));
+            }
+        });
+
+        let handle = cx.open_window(size(px(920.), px(1600.)), |window, cx| {
+            let settings = cx.new(|cx| SettingsView::new(SettingsPage::Privacy, window, cx));
+            gpui_kit::component::Root::new(settings, window, cx)
+        });
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.simulate_resize(size(px(920.), px(1600.)));
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual
+    }
+
+    /// A click on the virtual camera switch turns the virtual camera on only when
+    /// the camera source is installed. Without it the switch is disabled and stays
+    /// off.
+    #[gpui::test]
+    fn the_virtual_camera_switch_turns_on_only_when_the_source_is_installed(
+        cx: &mut TestAppContext,
+    ) {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        for (source, turns_on) in [
+            (CameraSourceState::Unsupported, false),
+            (CameraSourceState::NotInstalled, false),
+            (CameraSourceState::Installed, true),
+        ] {
+            let mut visual = open_virtual_camera(
+                cx,
+                source,
+                false,
+                CameraPlaceholder::Black,
+                PlaceholderFallback::Black,
+                None,
+            );
+            let bounds = visual
+                .debug_bounds("privacy-virtual-camera-switch")
+                .expect("the virtual camera switch is drawn");
+            visual.simulate_click(bounds.center(), Modifiers::default());
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+
+            let enabled = visual.update(|_, cx| {
+                AppState::try_read(cx)
+                    .is_some_and(|state| state.app_settings().privacy.virtual_camera.enabled)
+            });
+            assert_eq!(enabled, turns_on, "{source:?}");
+        }
+    }
+
+    /// A virtual camera that is already on can be turned off even when its source
+    /// is no longer installed.
+    #[gpui::test]
+    fn a_switch_that_is_on_can_be_turned_off_without_the_source(cx: &mut TestAppContext) {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        for source in [
+            CameraSourceState::Unsupported,
+            CameraSourceState::NotInstalled,
+        ] {
+            let mut visual = open_virtual_camera(
+                cx,
+                source,
+                true,
+                CameraPlaceholder::Black,
+                PlaceholderFallback::Black,
+                None,
+            );
+            let bounds = visual
+                .debug_bounds("privacy-virtual-camera-switch")
+                .expect("the virtual camera switch is drawn");
+            visual.simulate_click(bounds.center(), Modifiers::default());
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+
+            let enabled = visual.update(|_, cx| {
+                AppState::try_read(cx)
+                    .is_some_and(|state| state.app_settings().privacy.virtual_camera.enabled)
+            });
+            assert!(!enabled, "{source:?}");
+        }
+    }
+
+    /// With the virtual camera off, only its switch is drawn. Turned on, the rows
+    /// below it follow the "Show" choice: the fallback row only for the last frame,
+    /// the image rows only when an image is shown.
+    #[gpui::test]
+    fn the_rows_below_the_switch_follow_the_show_choice(cx: &mut TestAppContext) {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        let mut visual = open_virtual_camera(
+            cx,
+            CameraSourceState::Installed,
+            false,
+            CameraPlaceholder::LastFrame,
+            PlaceholderFallback::Image,
+            None,
+        );
+        assert!(
+            visual
+                .debug_bounds("privacy-virtual-camera-switch")
+                .is_some()
+        );
+        assert!(visual.debug_bounds("privacy-virtual-camera-show").is_none());
+        assert!(
+            visual
+                .debug_bounds("privacy-virtual-camera-source")
+                .is_none()
+        );
+
+        let cases = [
+            (
+                CameraPlaceholder::Black,
+                PlaceholderFallback::Black,
+                false,
+                false,
+            ),
+            (
+                CameraPlaceholder::LastFrame,
+                PlaceholderFallback::Black,
+                true,
+                false,
+            ),
+            (
+                CameraPlaceholder::LastFrame,
+                PlaceholderFallback::Image,
+                true,
+                true,
+            ),
+            (
+                CameraPlaceholder::Image,
+                PlaceholderFallback::Black,
+                false,
+                true,
+            ),
+        ];
+        for (placeholder, fallback, fallback_row, image_rows) in cases {
+            visual = open_virtual_camera(
+                cx,
+                CameraSourceState::Installed,
+                true,
+                placeholder,
+                fallback,
+                None,
+            );
+            let case = format!("{placeholder:?} / {fallback:?}");
+            assert!(
+                visual
+                    .debug_bounds("privacy-virtual-camera-source")
+                    .is_some(),
+                "{case}"
+            );
+            assert!(
+                visual.debug_bounds("privacy-virtual-camera-show").is_some(),
+                "{case}"
+            );
+            assert_eq!(
+                visual
+                    .debug_bounds("privacy-virtual-camera-fallback")
+                    .is_some(),
+                fallback_row,
+                "{case}"
+            );
+            assert_eq!(
+                visual.debug_bounds("privacy-image-choose").is_some(),
+                image_rows,
+                "{case}"
+            );
+            assert_eq!(
+                visual.debug_bounds("privacy-image-fit").is_some(),
+                image_rows,
+                "{case}"
+            );
+            assert_eq!(
+                visual.debug_bounds("privacy-image-preview").is_some(),
+                image_rows,
+                "{case}"
+            );
+        }
+    }
+
+    /// A chosen image that is not on disk gets the warning. One that is gets none.
+    #[gpui::test]
+    fn a_missing_placeholder_image_is_flagged_and_a_present_one_is_not(cx: &mut TestAppContext) {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        let missing = PathBuf::from("openlogi-no-such-placeholder-image.png");
+        let mut visual = open_virtual_camera(
+            cx,
+            CameraSourceState::Installed,
+            true,
+            CameraPlaceholder::Image,
+            PlaceholderFallback::Black,
+            Some(missing),
+        );
+        assert!(visual.debug_bounds("privacy-image-missing").is_some());
+
+        let present = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+        visual = open_virtual_camera(
+            cx,
+            CameraSourceState::Installed,
+            true,
+            CameraPlaceholder::Image,
+            PlaceholderFallback::Black,
+            Some(present),
+        );
+        assert!(visual.debug_bounds("privacy-image-missing").is_none());
+    }
+
+    /// The description under the switch says why it is off: Windows 10 or older
+    /// cannot have the camera source at all.
+    #[test]
+    fn the_virtual_camera_description_says_why_the_switch_is_off() {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        assert_eq!(
+            virtual_camera_description(CameraSourceState::Unsupported),
+            tr!("privacy.virtual_camera_needs_windows_11")
+        );
+        assert_eq!(
+            virtual_camera_description(CameraSourceState::NotInstalled),
+            tr!("privacy.virtual_camera_description")
+        );
+        assert_eq!(
+            virtual_camera_description(CameraSourceState::Installed),
+            tr!("privacy.virtual_camera_description")
+        );
+    }
+
+    /// Only PNG and JPEG files pass, whatever the case of the extension.
+    #[test]
+    fn only_png_and_jpeg_files_are_accepted_whatever_the_extension_case() {
+        assert!(is_supported_image(Path::new("photo.png")));
+        assert!(is_supported_image(Path::new("PHOTO.PNG")));
+        assert!(is_supported_image(Path::new("shot.JPG")));
+        assert!(is_supported_image(Path::new("shot.jpeg")));
+        assert!(!is_supported_image(Path::new("clip.gif")));
+        assert!(!is_supported_image(Path::new("image.png.exe")));
+        assert!(!is_supported_image(Path::new("no_extension")));
+    }
+
+    /// The image rows belong to the image placeholder, and to the last frame with
+    /// the image as its fallback.
+    #[test]
+    fn the_image_rows_show_for_the_image_placeholder_and_the_image_fallback_only() {
+        let mut settings = PrivacySettings::default().virtual_camera;
+        settings.placeholder = CameraPlaceholder::Image;
+        assert!(shows_image(&settings));
+        settings.placeholder = CameraPlaceholder::Black;
+        assert!(!shows_image(&settings));
+        settings.placeholder = CameraPlaceholder::LastFrame;
+        settings.fallback = PlaceholderFallback::Black;
+        assert!(!shows_image(&settings));
+        settings.fallback = PlaceholderFallback::Image;
+        assert!(shows_image(&settings));
     }
 }

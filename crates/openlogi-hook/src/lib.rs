@@ -72,6 +72,11 @@ pub use system_camera::{
 mod elevate;
 pub use elevate::{ElevateError, ElevatedRun, run_elevated};
 
+mod camera_source;
+pub use camera_source::{
+    CameraSourceState, camera_source_state, install_camera_source, remove_camera_source,
+};
+
 /// Logitech's USB/Bluetooth vendor id (`0x046D`), widened from
 /// [`openlogi_core::hid::LOGITECH_VENDOR_ID`] because the hook's identity
 /// sources (IOKit, evdev) hand it back as a `u32`.

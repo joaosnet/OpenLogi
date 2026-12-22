@@ -25,7 +25,9 @@ futures-lite = { workspace = true }
 backon = { workspace = true }
 # Keypad LCD tiles: rasterize an action icon's SVG and encode it as the JPEG
 # the keypad's image write carries. resvg matches the version gpui links.
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# The virtual camera's chosen placeholder picture: PNG and JPEG.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+openlogi-camera-feed = { path = "../openlogi-camera-feed" }
 resvg = { version = "0.46", default-features = false }
 thiserror = { workspace = true }
 tokio = { workspace = true }

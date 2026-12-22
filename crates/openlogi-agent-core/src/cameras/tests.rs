@@ -7,7 +7,8 @@ use openlogi_hook::{CameraConnection, CameraError, CameraPower, SessionStart, Sy
 use openlogi_ipc::NoticeKind;
 
 use super::{
-    CameraSwitch, CameraSystem, NoCameras, Patience, SwitchOutcome, camera_targets, cameras_overall,
+    CameraSwitch, CameraSystem, CameraUser, NoCameras, Patience, SwitchOutcome, camera_targets,
+    cameras_overall,
 };
 use crate::observable::ObservableState;
 use crate::privacy::Voice;
@@ -315,4 +316,98 @@ fn a_camera_turned_off_is_remembered_and_turned_on_at_a_new_session() {
     assert_eq!(fake.power_of("a"), Some(CameraPower::On));
     assert_eq!(fake.power_of("b"), Some(CameraPower::On));
     assert!(memory.load().is_empty());
+}
+
+/// A camera user that records each hold and resume, and the camera power it saw at hold time.
+struct FakeUser {
+    cameras: Arc<FakeCameras>,
+    log: Mutex<Vec<String>>,
+}
+
+impl CameraUser for FakeUser {
+    fn hold(&self) {
+        let power = self.cameras.power_of("a");
+        self.log.lock().unwrap().push(format!("hold {power:?}"));
+    }
+
+    fn resume(&self) {
+        self.log.lock().unwrap().push("resume".to_owned());
+    }
+}
+
+fn user_for(rig: &Rig) -> Arc<FakeUser> {
+    let user = Arc::new(FakeUser {
+        cameras: rig.fake.clone(),
+        log: Mutex::new(Vec::new()),
+    });
+    rig.service.set_camera_user(user.clone());
+    user
+}
+
+fn calls(user: &FakeUser) -> Vec<String> {
+    user.log.lock().unwrap().clone()
+}
+
+#[test]
+fn turning_the_cameras_off_holds_the_user_before_the_first_request() {
+    let rig = rig(vec![cam("a", Some(CameraPower::On))], None);
+    let user = user_for(&rig);
+    assert_eq!(
+        rig.service.switch(Some(CameraPower::Off), Voice::Quiet),
+        SwitchOutcome::Off
+    );
+    assert_eq!(calls(&user), vec!["hold Some(On)".to_owned()]);
+}
+
+#[test]
+fn a_failed_off_switch_with_every_camera_still_on_resumes_the_user() {
+    let rig = rig(vec![cam("a", Some(CameraPower::On))], Some("a"));
+    let user = user_for(&rig);
+    assert_eq!(
+        rig.service.switch(Some(CameraPower::Off), Voice::Own),
+        SwitchOutcome::Failed
+    );
+    assert_eq!(
+        calls(&user),
+        vec!["hold Some(On)".to_owned(), "resume".to_owned()]
+    );
+}
+
+#[test]
+fn a_failed_off_switch_that_turned_a_camera_off_does_not_resume_the_user() {
+    let rig = rig(
+        vec![
+            cam("a", Some(CameraPower::On)),
+            cam("b", Some(CameraPower::On)),
+        ],
+        Some("b"),
+    );
+    let user = user_for(&rig);
+    assert_eq!(
+        rig.service.switch(Some(CameraPower::Off), Voice::Own),
+        SwitchOutcome::Failed
+    );
+    assert_eq!(calls(&user), vec!["hold Some(On)".to_owned()]);
+}
+
+#[test]
+fn turning_the_cameras_on_resumes_the_user() {
+    let rig = rig(vec![cam("a", Some(CameraPower::Off))], None);
+    let user = user_for(&rig);
+    assert_eq!(
+        rig.service.switch(Some(CameraPower::On), Voice::Own),
+        SwitchOutcome::On
+    );
+    assert_eq!(calls(&user), vec!["resume".to_owned()]);
+}
+
+#[test]
+fn no_targets_means_no_hold_and_no_resume() {
+    let rig = rig(Vec::new(), None);
+    let user = user_for(&rig);
+    assert_eq!(
+        rig.service.switch(Some(CameraPower::Off), Voice::Own),
+        SwitchOutcome::NoTargets
+    );
+    assert!(calls(&user).is_empty());
 }

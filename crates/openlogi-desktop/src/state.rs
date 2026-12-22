@@ -109,7 +109,9 @@ mod system_cameras;
 #[cfg(target_os = "windows")]
 pub(crate) use settings::ChoiceStatus;
 #[cfg(target_os = "windows")]
-pub(crate) use system_cameras::{CameraPermissionRequest, CameraRow, CameraStatus, camera_rows};
+pub(crate) use system_cameras::{
+    CameraPermissionRequest, CameraRow, CameraStatus, ImageFile, camera_rows,
+};
 mod light;
 mod lighting;
 mod load;

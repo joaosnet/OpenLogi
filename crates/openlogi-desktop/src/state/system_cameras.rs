@@ -4,13 +4,14 @@
 //! and only their results are stored here. The reader and the runner are
 //! injectable, so tests never touch the system.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui::App;
 use openlogi_core::config::ChosenCamera;
 use openlogi_hook::{
-    CameraConnection, CameraPermission, ElevateError, ElevatedRun, SystemCamera, camera_permission,
-    run_elevated, system_cameras,
+    CameraConnection, CameraPermission, CameraSourceState, ElevateError, ElevatedRun, SystemCamera,
+    camera_permission, camera_source_state, run_elevated, system_cameras,
 };
 use tracing::{debug, warn};
 
@@ -30,6 +31,37 @@ pub type CameraReader = fn() -> (Vec<SystemCamera>, CameraPermission);
 /// The real reader: asks Windows for the cameras and the permission.
 fn read_system() -> (Vec<SystemCamera>, CameraPermission) {
     (system_cameras(), camera_permission())
+}
+
+/// Reads whether the OpenLogi camera source is installed. The default reads the
+/// registry; tests replace it with a fixed state.
+pub type CameraSourceReader = fn() -> CameraSourceState;
+
+/// The real source reader: the registry entry of the OpenLogi camera class.
+fn read_camera_source() -> CameraSourceState {
+    camera_source_state(openlogi_camera_feed::SOURCE_CLSID)
+}
+
+/// Whether the placeholder image file is on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageFile {
+    /// The file exists.
+    Present,
+    /// The chosen file does not exist.
+    Missing,
+}
+
+/// Check the chosen placeholder image on disk. `None` when no image is chosen.
+/// Touches the file system, so it runs off the UI thread or once per choice.
+#[must_use]
+pub fn image_file_check(image: Option<&Path>) -> Option<ImageFile> {
+    image.map(|path| {
+        if path.is_file() {
+            ImageFile::Present
+        } else {
+            ImageFile::Missing
+        }
+    })
 }
 
 /// Whether a listed camera is attached right now.
@@ -186,6 +218,9 @@ pub(crate) struct CameraCatalog {
     request_pending: bool,
     runner: Arc<dyn ElevatedRunner>,
     reader: CameraReader,
+    source: CameraSourceState,
+    source_reader: CameraSourceReader,
+    image_file: Option<ImageFile>,
 }
 
 impl Default for CameraCatalog {
@@ -196,6 +231,9 @@ impl Default for CameraCatalog {
             request_pending: false,
             runner: Arc::new(AgentElevation),
             reader: read_system,
+            source: CameraSourceState::NotInstalled,
+            source_reader: read_camera_source,
+            image_file: None,
         }
     }
 }
@@ -227,6 +265,49 @@ impl AppState {
         catalog.cameras = cameras;
         catalog.permission = permission;
         StateEvent::SettingsChanged.into()
+    }
+
+    /// Whether the OpenLogi camera source is installed, as the last read found it.
+    #[must_use]
+    pub fn camera_source(&self) -> CameraSourceState {
+        self.camera_catalog.source
+    }
+
+    /// Whether the chosen placeholder image is on disk, as the last check found it.
+    /// `None` when no image is chosen.
+    #[must_use]
+    pub fn placeholder_image_file(&self) -> Option<ImageFile> {
+        self.camera_catalog.image_file
+    }
+
+    /// Store the camera source state and the placeholder image check from the last
+    /// read. Returns the settings event only when one of them changed.
+    pub fn set_virtual_camera_status(
+        &mut self,
+        source: CameraSourceState,
+        image_file: Option<ImageFile>,
+    ) -> StateEvents {
+        let catalog = &mut self.camera_catalog;
+        if catalog.source == source && catalog.image_file == image_file {
+            return StateEvents::none();
+        }
+        catalog.source = source;
+        catalog.image_file = image_file;
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Record the placeholder image check right after the chosen image changed, so
+    /// the page does not wait for the next read to show a missing file.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn note_placeholder_image(&mut self, image: Option<&Path>) {
+        self.camera_catalog.image_file = image_file_check(image);
+    }
+
+    /// Replace the camera source reader. Tests use this to supply a fixed state
+    /// instead of reading the registry.
+    #[cfg(test)]
+    pub(crate) fn set_camera_source_reader(&mut self, reader: CameraSourceReader) {
+        self.camera_catalog.source_reader = reader;
     }
 
     /// Mark a permission change as started and hand back the runner for it.
@@ -263,15 +344,33 @@ impl AppState {
     /// Read the cameras and the permission off the UI thread, then store them.
     /// Called when the Settings window opens and each time it becomes active.
     pub(crate) fn refresh_cameras(cx: &mut App) {
-        let Some(read) = AppState::try_read(cx).map(|state| state.camera_catalog.reader) else {
+        let Some((read, read_source, image)) = AppState::try_read(cx).map(|state| {
+            (
+                state.camera_catalog.reader,
+                state.camera_catalog.source_reader,
+                state.app_settings().privacy.virtual_camera.image.clone(),
+            )
+        }) else {
             return;
         };
-        let read_job = cx.background_executor().spawn(async move { read() });
+        let read_job = cx.background_executor().spawn(async move {
+            let (cameras, permission) = read();
+            let source = read_source();
+            (
+                cameras,
+                permission,
+                source,
+                image_file_check(image.as_deref()),
+            )
+        });
         cx.spawn(async move |cx| {
-            let (cameras, permission) = read_job.await;
-            debug!(cameras = cameras.len(), "camera list read");
+            let (cameras, permission, source, image_file) = read_job.await;
+            debug!(cameras = cameras.len(), ?source, "camera list read");
             cx.update(|cx| {
                 AppState::apply(cx, |state| state.set_system_cameras(cameras, permission));
+                AppState::apply(cx, |state| {
+                    state.set_virtual_camera_status(source, image_file)
+                });
             });
         })
         .detach();

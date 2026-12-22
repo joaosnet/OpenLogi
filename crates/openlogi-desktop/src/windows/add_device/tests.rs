@@ -582,6 +582,7 @@ fn mouse_pairing_click_icon_resolves_text_color() {
         control_radius: gpui::px(4.),
         ring: gpui::hsla(0., 0., 0., 1.),
         text_danger: gpui::hsla(0., 0., 0., 1.),
+        text_warning: gpui::hsla(0., 0., 0., 1.),
     };
     for click in [Click::Left, Click::Right] {
         let mut icon = click_icon_svg(click, pal);

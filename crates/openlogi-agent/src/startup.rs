@@ -25,6 +25,8 @@ use openlogi_agent_core::orchestrator::{Orchestrator, SharedHandles};
 use openlogi_agent_core::remembered::{FileRememberedIds, NoRememberedIds, RememberedIds};
 use openlogi_agent_core::runtime::scroll::{ScrollInputHandle, ScrollRuntime};
 use openlogi_agent_core::runtime::{ActionDispatcher, ActionRequest, ActionRuntime};
+#[cfg(target_os = "windows")]
+use openlogi_agent_core::virtual_camera::VirtualCameraFeed;
 use openlogi_agent_core::watchers::shutdown::{StopOutcome, WatcherHandle};
 use openlogi_agent_core::watchers::{self, gesture::GestureOutputs};
 use openlogi_core::config::Config;
@@ -35,6 +37,8 @@ use openlogi_hook::Hook;
 use tokio::sync::Mutex;
 use tracing::warn;
 
+#[cfg(target_os = "windows")]
+use crate::camera_feed;
 use crate::server::AgentServer;
 use crate::shutdown::ShutdownRequestSender;
 use crate::{pairing, server};
@@ -77,6 +81,8 @@ pub(crate) async fn bootstrap(config: Config, shutdown: ShutdownRequestSender) -
     let orchestrator = with_system_microphones(orchestrator, &observable);
     #[cfg(target_os = "windows")]
     let orchestrator = with_system_cameras(orchestrator, &observable);
+    #[cfg(target_os = "windows")]
+    let orchestrator = with_system_virtual_camera(orchestrator);
     let orchestrator = Arc::new(Mutex::new(orchestrator));
     #[cfg(target_os = "windows")]
     start_microphones_and_cameras(&orchestrator).await;
@@ -454,18 +460,38 @@ fn with_system_cameras(
     orchestrator
 }
 
+/// Install the real Windows virtual camera feed: the first connected camera as
+/// its source, the named pipe as its sink, and image files read from disk. The
+/// pipe is created on the first viewer check, not here.
+#[cfg(target_os = "windows")]
+fn with_system_virtual_camera(mut orchestrator: Orchestrator) -> Orchestrator {
+    orchestrator.set_virtual_camera(Arc::new(VirtualCameraFeed::new(
+        Arc::new(camera_feed::SystemFrameSource),
+        Arc::new(camera_feed::PipeSink::new()),
+        Arc::new(camera_feed::FileImages),
+    )));
+    orchestrator
+}
+
 /// Starts the agent-start step of the microphones and the cameras, and the
 /// watchers that clear a held notice once they go back to normal, in one
 /// detached task. Core Audio and the camera stack can stall on a bad driver, so
 /// agent start never waits for them: this returns as soon as the services are
 /// taken out of the orchestrator. The logon-session marker is read once and
-/// given to both.
+/// given to both. The virtual camera feed thread starts here too, detached.
 #[cfg(target_os = "windows")]
 async fn start_microphones_and_cameras(orchestrator: &Mutex<Orchestrator>) {
-    let (microphones, cameras) = {
+    let (microphones, cameras, feed) = {
         let orchestrator = orchestrator.lock().await;
-        (orchestrator.microphone_mute(), orchestrator.camera_switch())
+        (
+            orchestrator.microphone_mute(),
+            orchestrator.camera_switch(),
+            orchestrator.virtual_camera(),
+        )
     };
+    #[cfg(target_os = "windows")]
+    crate::camera_owner::spawn(Arc::clone(&feed));
+    camera_feed::spawn(feed);
     tokio::spawn(async move {
         let starting = (Arc::clone(&microphones), Arc::clone(&cameras));
         let started = tokio::task::spawn_blocking(move || {

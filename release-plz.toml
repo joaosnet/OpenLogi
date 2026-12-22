@@ -151,3 +151,13 @@ publish = false
 name = "openlogi-agent"
 release = false
 publish = false
+
+[[package]]
+name = "openlogi-camera-feed"
+release = false
+publish = false
+
+[[package]]
+name = "openlogi-camera-source"
+release = false
+publish = false

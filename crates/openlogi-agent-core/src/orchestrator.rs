@@ -63,6 +63,7 @@ use crate::remembered::NoRememberedIds;
 use crate::runtime::hook::{HookMaps, SharedHookMaps};
 use crate::runtime::scroll::ScrollPreferences;
 use crate::runtime::{PageTurn, PointerSelection};
+use crate::virtual_camera::{NoFrameSink, NoFrameSource, NoImageFiles, VirtualCameraFeed};
 use crate::watchers::host_switch::{HostSwitchLink, HostSwitchLinks, LinkedHostSwitch};
 use crate::watchers::inventory::InventoryRefresh;
 use crate::watchers::key_display::{KeyDisplaySpec, KeyFace, SharedKeyDisplaySpecs};
@@ -781,6 +782,19 @@ pub struct Orchestrator {
     /// Camera power: nothing until the agent installs the real one with
     /// [`Self::set_camera_switch`].
     cameras: Arc<CameraSwitch>,
+    /// The virtual camera feed: nothing until the agent installs the real one
+    /// with [`Self::set_virtual_camera`].
+    virtual_camera: Arc<VirtualCameraFeed>,
+}
+
+/// The virtual camera feed an orchestrator starts with: no camera, no viewers
+/// and no images, so it never opens anything.
+fn idle_virtual_camera() -> Arc<VirtualCameraFeed> {
+    Arc::new(VirtualCameraFeed::new(
+        Arc::new(NoFrameSource),
+        Arc::new(NoFrameSink),
+        Arc::new(NoImageFiles),
+    ))
 }
 
 /// The microphone service an orchestrator starts with: it knows no microphones
@@ -922,8 +936,7 @@ impl Orchestrator {
         observable: Arc<ObservableState>,
         hardware: HardwareContext,
     ) -> Self {
-        let (capture_plans_tx, capture_plans) =
-            watch::channel(Arc::new(CapturePublication::default()));
+        let (capture_plans_tx, capture_plans) = watch::channel(Arc::default());
         let (keyboard_specs_tx, keyboard_specs) = watch::channel(Arc::new(Vec::new()));
         let (key_display_specs_tx, key_display_specs) = watch::channel(Arc::new(Vec::new()));
         let (host_switch_links_tx, host_switch_links) = watch::channel(Arc::new(Vec::new()));
@@ -1011,6 +1024,7 @@ impl Orchestrator {
             shared,
             microphones: idle_microphones(&observable),
             cameras: idle_cameras(&observable),
+            virtual_camera: idle_virtual_camera(),
             observable,
             low_battery: LowBatteryWatch::default(),
             layout_switcher: Arc::new(NoLayoutSwitcher),
@@ -1054,6 +1068,7 @@ impl Orchestrator {
             self.config.app_settings.privacy.clone(),
             self.config.app_settings.language.clone(),
         );
+        service.set_camera_user(self.virtual_camera.clone());
         self.cameras = service;
     }
 
@@ -1061,6 +1076,22 @@ impl Orchestrator {
     #[must_use]
     pub fn camera_switch(&self) -> Arc<CameraSwitch> {
         Arc::clone(&self.cameras)
+    }
+
+    /// Install the virtual camera's feed. Until this is called the feed has no
+    /// camera, no viewers and no images, so it stays idle. The feed also becomes
+    /// the camera switch's user: turning the cameras off holds it, and turning
+    /// them back on resumes it.
+    pub fn set_virtual_camera(&mut self, feed: Arc<VirtualCameraFeed>) {
+        feed.configure(self.config.app_settings.privacy.virtual_camera.clone());
+        self.cameras.set_camera_user(feed.clone());
+        self.virtual_camera = feed;
+    }
+
+    /// The virtual camera feed, shared so its thread ticks it off the orchestrator lock.
+    #[must_use]
+    pub fn virtual_camera(&self) -> Arc<VirtualCameraFeed> {
+        Arc::clone(&self.virtual_camera)
     }
 
     /// The observable state, shared so a blocking action posts its notice off the
@@ -1081,6 +1112,8 @@ impl Orchestrator {
             self.config.app_settings.privacy.clone(),
             self.config.app_settings.language.clone(),
         );
+        self.virtual_camera
+            .configure(self.config.app_settings.privacy.virtual_camera.clone());
     }
 
     /// A cheap clone of the shared `Arc`s to hand to the watchers and hook.

@@ -1,0 +1,18 @@
+[package]
+name = "openlogi-camera-feed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Wire protocol between the OpenLogi agent and the OpenLogi Camera source: NV12 frame layout, pipe name and frame header. Platform-free."
+keywords = ["logitech", "openlogi", "camera", "virtual-camera"]
+categories = ["hardware-support"]
+# Shared by the agent and the camera source DLL; never published.
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

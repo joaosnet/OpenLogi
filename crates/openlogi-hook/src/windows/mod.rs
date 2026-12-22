@@ -11,6 +11,8 @@ mod worker;
 #[cfg(target_os = "windows")]
 pub(crate) mod camera_devices;
 #[cfg(target_os = "windows")]
+pub(crate) mod camera_source;
+#[cfg(target_os = "windows")]
 pub(crate) mod camera_tasks;
 #[cfg(target_os = "windows")]
 pub(crate) mod elevate;

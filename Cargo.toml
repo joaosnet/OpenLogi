@@ -13,6 +13,8 @@ members = [
     "crates/openlogi-camera",
     "crates/openlogi-permissions",
     "crates/openlogi-assets",
+    "crates/openlogi-camera-feed",
+    "crates/openlogi-camera-source",
     "crates/openlogi-cli",
     "crates/openlogi-ipc",
     "crates/openlogi-flow",

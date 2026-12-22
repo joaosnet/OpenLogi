@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Registry::{
 use crate::session::SessionStart;
 
 /// Creates (or opens) `subkey` under `parent`. Returns the key and whether it was new.
-fn create_key(parent: HKEY, subkey: &str, volatile: bool) -> Option<(HKEY, bool)> {
+pub(crate) fn create_key(parent: HKEY, subkey: &str, volatile: bool) -> Option<(HKEY, bool)> {
     let subkey: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
     let options = if volatile {
         REG_OPTION_VOLATILE
@@ -45,7 +45,7 @@ fn create_key(parent: HKEY, subkey: &str, volatile: bool) -> Option<(HKEY, bool)
 }
 
 /// Closes a key handle returned by [`create_key`].
-fn close_key(key: HKEY) {
+pub(crate) fn close_key(key: HKEY) {
     // SAFETY: `key` came from a successful `RegCreateKeyExW` and is closed once.
     unsafe {
         RegCloseKey(key);

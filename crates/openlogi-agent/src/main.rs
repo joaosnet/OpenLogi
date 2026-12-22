@@ -20,6 +20,10 @@ mod activity_macos;
 mod autostart;
 mod binary_watch;
 #[cfg(target_os = "windows")]
+mod camera_feed;
+#[cfg(target_os = "windows")]
+mod camera_owner;
+#[cfg(target_os = "windows")]
 mod camera_permission;
 mod elevation;
 #[cfg(target_os = "macos")]

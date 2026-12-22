@@ -337,6 +337,7 @@ fn privacy_full_value_roundtrips() {
         notices: false,
         keep_notice: true,
         keep_after_restart: false,
+        virtual_camera: crate::config::VirtualCameraSettings::default(),
     };
     let body = toml::to_string_pretty(&cfg).expect("serialize");
     assert!(body.contains("microphones = \"chosen\""), "{body}");
@@ -392,4 +393,62 @@ fn privacy_predating_the_camera_fields_loads_with_the_defaults() {
     assert_eq!(old.app_settings.privacy.cameras, CameraTargets::All);
     assert!(old.app_settings.privacy.chosen_cameras.is_empty());
     assert!(!old.app_settings.privacy.notices);
+}
+
+#[test]
+fn virtual_camera_defaults_are_off_and_omitted() {
+    let defaults = VirtualCameraSettings::default();
+    assert!(!defaults.enabled);
+    assert_eq!(defaults.placeholder, CameraPlaceholder::LastFrame);
+    assert_eq!(defaults.fallback, PlaceholderFallback::Black);
+    assert_eq!(defaults.fit, ImageFit::Fill);
+    assert!(defaults.image.is_none());
+    assert!(defaults.source.is_none());
+    assert!(defaults.is_default());
+    assert!(PrivacySettings::default().virtual_camera.is_default());
+
+    let body = toml::to_string_pretty(&Config::default()).expect("serialize");
+    assert!(!body.contains("virtual_camera"), "default omitted: {body}");
+}
+
+#[test]
+fn virtual_camera_full_value_roundtrips() {
+    let mut cfg = Config::default();
+    cfg.app_settings.privacy.virtual_camera = VirtualCameraSettings {
+        enabled: true,
+        placeholder: CameraPlaceholder::Image,
+        fallback: PlaceholderFallback::Image,
+        fit: ImageFit::Whole,
+        image: Some(std::path::PathBuf::from(r"C:\Pictures\pause.png")),
+        source: Some(ChosenCamera {
+            id: r"USB\VID_0BDA&PID_5522&MI_00\6&19F9F46E&0&0000".to_owned(),
+            name: "Desk camera".to_owned(),
+        }),
+    };
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(body.contains("placeholder = \"image\""), "{body}");
+    assert!(body.contains("fit = \"whole\""), "{body}");
+    assert_eq!(
+        write_and_read(&cfg).app_settings.privacy,
+        cfg.app_settings.privacy
+    );
+}
+
+#[test]
+fn privacy_predating_the_virtual_camera_loads_with_the_defaults() {
+    let old: Config = toml::from_str(
+        r"
+            schema_version = 11
+            [app_settings.privacy]
+            cameras = 'all'
+            notices = false
+            keep_after_restart = false
+        ",
+    )
+    .expect("a privacy table predating the virtual camera loads");
+    assert_eq!(
+        old.app_settings.privacy.virtual_camera,
+        VirtualCameraSettings::default()
+    );
+    assert!(!old.app_settings.privacy.keep_after_restart);
 }

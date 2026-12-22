@@ -405,7 +405,7 @@ impl MicrophoneMute {
         self.gate.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs [`Self::check_held`] every [`HELD_CHECK_INTERVAL`] while a held notice is up.
+    /// Runs [`Self::check_held`] every `HELD_CHECK_INTERVAL` while a held notice is up.
     /// Ends when the agent's runtime does.
     pub async fn watch_held(self: Arc<Self>) {
         let mut ticker = tokio::time::interval(HELD_CHECK_INTERVAL);

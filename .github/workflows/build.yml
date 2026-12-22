@@ -577,7 +577,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --release -p openlogi-desktop -p openlogi-overlay -p openlogi-agent -p openlogi --target ${{ matrix.target }}
+          cargo build --release -p openlogi-desktop -p openlogi-overlay -p openlogi-agent -p openlogi -p openlogi-camera-source --target ${{ matrix.target }}
 
       # Federated (passwordless) login. Requires an app registration whose federated
       # credential subject is `repo:AprilNEA/OpenLogi:environment:release`, granted the
@@ -619,6 +619,7 @@ jobs:
             ${{ github.workspace }}\target\${{ matrix.target }}\release\openlogi-overlay.exe
             ${{ github.workspace }}\target\${{ matrix.target }}\release\openlogi-agent.exe
             ${{ github.workspace }}\target\${{ matrix.target }}\release\openlogi.exe
+            ${{ github.workspace }}\target\${{ matrix.target }}\release\openlogi_camera_source.dll
           # Timestamping is mandatory: without it the signature expires after
           # 3 days. The URL must stay http — SignTool rejects an https /tr up
           # front ("SignTool Error: Invalid Timestamp URL", v0.6.5) before
@@ -639,7 +640,7 @@ jobs:
           # HashMismatch (bytes no longer match the signature) are trust-store
           # independent and always ship-blockers; NotTrusted/UnknownError depend
           # on the runner's trust store, so they stay log-only.
-          foreach ($exe in 'openlogi-desktop.exe', 'openlogi-overlay.exe', 'openlogi-agent.exe', 'openlogi.exe') {
+          foreach ($exe in 'openlogi-desktop.exe', 'openlogi-overlay.exe', 'openlogi-agent.exe', 'openlogi.exe', 'openlogi_camera_source.dll') {
             $sig = Get-AuthenticodeSignature "target\${{ matrix.target }}\release\$exe"
             $sig | Format-List
             if ($null -eq $sig.SignerCertificate -or
@@ -667,11 +668,14 @@ jobs:
           Copy-Item target\${{ matrix.target }}\release\openlogi-overlay.exe stage\openlogi-overlay.exe
           Copy-Item target\${{ matrix.target }}\release\openlogi-agent.exe stage\openlogi-agent.exe
           Copy-Item target\${{ matrix.target }}\release\openlogi.exe stage\bin\openlogi.exe
-          # Guard the collision above: four inputs must produce four staged
-          # files. A case-insensitive overwrite would silently leave three.
+          # The camera source DLL sits beside the agent: the agent registers it
+          # from its own directory, so it must ship in the same folder.
+          Copy-Item target\${{ matrix.target }}\release\openlogi_camera_source.dll stage\openlogi_camera_source.dll
+          # Guard the collision above: five inputs must produce five staged
+          # files. A case-insensitive overwrite would silently leave one fewer.
           $staged = (Get-ChildItem stage -Recurse -File).Count
-          if ($staged -ne 4) {
-            Write-Error "expected 4 staged files, found $staged — a name collision dropped one"
+          if ($staged -ne 5) {
+            Write-Error "expected 5 staged files, found $staged — a name collision dropped one"
             exit 1
           }
           # The MSI extracts this ZIP but only installs its explicitly listed
@@ -721,7 +725,7 @@ jobs:
 
       # The portable zip from this arch's windows leg, containing the
       # already-signed OpenLogi.exe, openlogi-agent.exe, openlogi-overlay.exe,
-      # and openlogi.exe. The MSI packages exactly the bytes the portable
+      # openlogi.exe, and openlogi_camera_source.dll. The MSI packages exactly the bytes the portable
       # artifact ships.
       - uses: actions/download-artifact@v8
         with:
@@ -796,8 +800,9 @@ jobs:
           $overlay = Get-Item signed-exe\openlogi-overlay.exe -ErrorAction SilentlyContinue
           $agent = Get-Item signed-exe\openlogi-agent.exe -ErrorAction SilentlyContinue
           $cli = Get-Item signed-exe\bin\openlogi.exe -ErrorAction SilentlyContinue
-          if ($null -eq $gui -or $null -eq $overlay -or $null -eq $agent -or $null -eq $cli) {
-            Write-Error "signed-exe\ must contain OpenLogi.exe, openlogi-overlay.exe, openlogi-agent.exe, and bin\openlogi.exe — nothing to package"
+          $camera = Get-Item signed-exe\openlogi_camera_source.dll -ErrorAction SilentlyContinue
+          if ($null -eq $gui -or $null -eq $overlay -or $null -eq $agent -or $null -eq $cli -or $null -eq $camera) {
+            Write-Error "signed-exe\ must contain OpenLogi.exe, openlogi-overlay.exe, openlogi-agent.exe, bin\openlogi.exe, and openlogi_camera_source.dll — nothing to package"
             exit 1
           }
           New-Item -ItemType Directory -Force -Path out | Out-Null
@@ -810,6 +815,7 @@ jobs:
             -d AgentExeFile="$($agent.FullName)" `
             -d OverlayExeFile="$($overlay.FullName)" `
             -d CliExeFile="$($cli.FullName)" `
+            -d CameraDllFile="$($camera.FullName)" `
             -o out\OpenLogi.msi
 
       - name: Azure login (OIDC)

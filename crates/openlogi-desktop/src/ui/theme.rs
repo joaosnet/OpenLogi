@@ -172,6 +172,9 @@ pub struct Palette {
     /// reads at 4.5:1 on both the page and a card. `danger` itself is tuned as
     /// a fill and fails as caption text on the light page.
     pub text_danger: Hsla,
+    /// Warning text: the theme's `warning` hue, adjusted the same way as
+    /// [`Palette::text_danger`] so it reads at 4.5:1 on the page and a card.
+    pub text_warning: Hsla,
 }
 
 fn contrast_ratio(foreground: Hsla, background: Hsla) -> f32 {
@@ -348,6 +351,7 @@ pub fn palette(cx: &App) -> Palette {
         control_radius: t.radius,
         ring: t.ring,
         text_danger: legible_tint(t.danger, t.background, t.group_box),
+        text_warning: legible_tint(t.warning, t.background, t.group_box),
     }
 }
 

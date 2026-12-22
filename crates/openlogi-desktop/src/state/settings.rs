@@ -10,9 +10,14 @@ use openlogi_core::config::{
     MouseProfileTarget, ThumbwheelSensitivity, UiScale, VerticalScrollSensitivity,
 };
 #[cfg(target_os = "windows")]
-use openlogi_core::config::{CameraTargets, ChosenCamera, ChosenMicrophone, MicrophoneTargets};
+use openlogi_core::config::{
+    CameraPlaceholder, CameraTargets, ChosenCamera, ChosenMicrophone, ImageFit, MicrophoneTargets,
+    PlaceholderFallback,
+};
 use openlogi_core::hid::DeviceRoute;
 use openlogi_core::update_feed::UpdateChannel;
+#[cfg(target_os = "windows")]
+use std::path::PathBuf;
 
 /// Whether a device is on its Privacy page chosen list. Names the two states
 /// that a `bool` would otherwise carry.
@@ -568,6 +573,87 @@ impl AppState {
         if changed {
             self.persist_and_reload("chosen cameras");
         }
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Turn the OpenLogi camera's virtual camera on or off, and persist it. An
+    /// already-set value writes nothing and is still reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_virtual_camera_enabled(&mut self, enabled: bool) -> StateEvents {
+        if self.config.app_settings.privacy.virtual_camera.enabled == enabled {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.privacy.virtual_camera.enabled = enabled);
+        self.persist_and_reload("virtual camera setting");
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Choose the physical camera the virtual camera shows, or `None` for the
+    /// first connected camera, and persist it. An already-set value writes nothing
+    /// and is still reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_virtual_camera_source(&mut self, source: Option<ChosenCamera>) -> StateEvents {
+        if self.config.app_settings.privacy.virtual_camera.source == source {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.privacy.virtual_camera.source = source);
+        self.persist_and_reload("virtual camera source");
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Choose what the virtual camera shows when the camera is off, and persist
+    /// it. An already-set value writes nothing and is still reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_camera_placeholder(&mut self, placeholder: CameraPlaceholder) -> StateEvents {
+        if self.config.app_settings.privacy.virtual_camera.placeholder == placeholder {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.privacy.virtual_camera.placeholder = placeholder);
+        self.persist_and_reload("virtual camera placeholder");
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Choose what the virtual camera shows when there is no last camera image,
+    /// and persist it. An already-set value writes nothing and is still reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_placeholder_fallback(&mut self, fallback: PlaceholderFallback) -> StateEvents {
+        if self.config.app_settings.privacy.virtual_camera.fallback == fallback {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.privacy.virtual_camera.fallback = fallback);
+        self.persist_and_reload("virtual camera fallback");
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Choose the image the virtual camera shows, or `None` for no image, and
+    /// persist it. The file is checked right away so the page can warn when it is
+    /// missing. An already-set value writes nothing and is still reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_placeholder_image(&mut self, image: Option<PathBuf>) -> StateEvents {
+        if self.config.app_settings.privacy.virtual_camera.image == image {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.note_placeholder_image(image.as_deref());
+        self.config
+            .edit(|config| config.app_settings.privacy.virtual_camera.image = image);
+        self.persist_and_reload("virtual camera image");
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Choose how the placeholder image fills the virtual camera's frame, and
+    /// persist it. An already-set value writes nothing and is still reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_image_fit(&mut self, fit: ImageFit) -> StateEvents {
+        if self.config.app_settings.privacy.virtual_camera.fit == fit {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.privacy.virtual_camera.fit = fit);
+        self.persist_and_reload("virtual camera image fit");
         StateEvent::SettingsChanged.into()
     }
 
