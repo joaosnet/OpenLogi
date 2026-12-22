@@ -386,6 +386,18 @@ impl Armed {
                             .await
                             .announce_settings_changed(&route);
                     }
+                    ActionRequest::ToggleMicrophones => {
+                        // Core Audio calls can stall on a misbehaving driver, so the toggle
+                        // runs off the select loop.
+                        let microphones = running.orchestrator.lock().await.microphone_mute();
+                        tokio::spawn(async move {
+                            if let Err(error) =
+                                tokio::task::spawn_blocking(move || microphones.toggle()).await
+                            {
+                                warn!(%error, "microphone toggle task failed");
+                            }
+                        });
+                    }
                 },
                 Ok(()) = ring.changed() => {
                     running.apply_held_pointer().await;

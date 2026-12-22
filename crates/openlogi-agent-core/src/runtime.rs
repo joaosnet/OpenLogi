@@ -98,6 +98,8 @@ pub enum ActionRequest {
         /// The mouse written.
         route: DeviceRoute,
     },
+    /// Mute or unmute the microphones ([`Action::ToggleMicrophoneMute`]).
+    ToggleMicrophones,
 }
 
 /// Application identity captured with a physical press and retained through
@@ -261,6 +263,7 @@ fn agent_request(action: &Action, device_key: Option<&str>) -> Option<ActionRequ
     let device_key = device_key.map(str::to_owned);
     match action {
         Action::ShowActionsRing => Some(ActionRequest::ShowActionsRing { device_key }),
+        Action::ToggleMicrophoneMute => Some(ActionRequest::ToggleMicrophones),
         Action::PreviousKeypadPage => Some(ActionRequest::TurnKeypadPage {
             device_key,
             turn: PageTurn::Previous,
@@ -1256,6 +1259,19 @@ mod tests {
         assert!(pointer_speeds.restore_pending("master"));
         let cycles = executor.dpi_cycle.read().expect("dpi_cycle lock");
         assert_eq!(cycles.by_key["master"].index, 1, "the presets cycled");
+    }
+
+    #[test]
+    fn the_microphone_mute_action_is_an_agent_request() {
+        assert_eq!(
+            agent_request(&Action::ToggleMicrophoneMute, Some("mouse")),
+            Some(ActionRequest::ToggleMicrophones)
+        );
+        assert_eq!(
+            agent_request(&Action::ToggleMicrophoneMute, None),
+            Some(ActionRequest::ToggleMicrophones),
+            "the microphones are not per device"
+        );
     }
 
     #[test]

@@ -42,6 +42,7 @@ const ACTION_ICONS: &[(&str, &[u8])] = &[
     ("action-icons/book-open.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/book-open.svg"))),
     ("action-icons/bolt.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/bolt.svg"))),
     ("action-icons/bug.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/bug.svg"))),
+    ("action-icons/shield.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/shield.svg"))),
     ("action-icons/calendar.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/calendar.svg"))),
     ("action-icons/camera.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/camera.svg"))),
     ("action-icons/chevron-left.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/chevron-left.svg"))),
@@ -67,6 +68,8 @@ const ACTION_ICONS: &[(&str, &[u8])] = &[
     ("action-icons/layout-grid.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/layout-grid.svg"))),
     ("action-icons/list-checks.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/list-checks.svg"))),
     ("action-icons/lock.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/lock.svg"))),
+    ("action-icons/mic-off.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/mic-off.svg"))),
+    ("action-icons/mic.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/mic.svg"))),
     ("action-icons/monitor.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/monitor.svg"))),
     ("action-icons/moon.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/moon.svg"))),
     ("action-icons/mouse-left.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/mouse-left.svg"))),
@@ -118,6 +121,12 @@ pub const LOW_BATTERY_ICON: &str = "action-icons/battery-low.svg";
 
 /// The glyph on the overlay's lock-key indicator.
 pub const LOCK_KEY_ICON: &str = "action-icons/keyboard.svg";
+
+/// The glyph on the overlay's microphone-muted notice.
+pub const MIC_OFF_ICON: &str = "action-icons/mic-off.svg";
+
+/// The glyph on the overlay's microphone-on notice.
+pub const MIC_ICON: &str = "action-icons/mic.svg";
 
 /// The embedded SVG for an `action-icons/…` asset path — the same path
 /// `ActionRingIcon::asset_path` names — or `None` for any other path.
@@ -180,6 +189,14 @@ mod tests {
     fn the_lock_key_indicator_icon_is_embedded() {
         let loaded = ActionIcons.load(LOCK_KEY_ICON);
         assert!(matches!(loaded, Ok(Some(_))), "{LOCK_KEY_ICON} is missing");
+    }
+
+    #[test]
+    fn the_microphone_notice_icons_are_embedded() {
+        for path in [MIC_OFF_ICON, MIC_ICON] {
+            let loaded = ActionIcons.load(path);
+            assert!(matches!(loaded, Ok(Some(_))), "{path} is missing");
+        }
     }
 
     #[test]

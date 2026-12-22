@@ -3,8 +3,9 @@ use std::time::Duration;
 use openlogi_core::config::AppSettings;
 use openlogi_core::device::{BatteryInfo, BatteryLevel, BatteryStatus, DeviceKind};
 use openlogi_ipc::{NoticeKind, OBSERVE_HOLD};
+use tokio::time::Instant;
 
-use super::{LowBatteryWatch, NOTICE_LIFETIME, NoticeBoard};
+use super::{LowBatteryWatch, NOTICE_LIFETIME, NoticeBoard, NoticeLife, NoticeSlot};
 
 fn reading(percentage: Option<u8>, level: BatteryLevel, status: BatteryStatus) -> BatteryInfo {
     BatteryInfo {
@@ -284,4 +285,116 @@ async fn an_unchanged_board_answers_after_the_hold() {
     let unchanged = board.observe(since).await;
     assert_eq!(unchanged.generation, since);
     assert_eq!(started.elapsed(), OBSERVE_HOLD);
+}
+
+fn microphones_muted() -> NoticeKind {
+    NoticeKind::MicrophonesMuted {
+        microphones: vec!["Mic".to_owned()],
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_held_notice_outlives_a_timed_one_beside_it() {
+    let board = NoticeBoard::default();
+    board.put(
+        NoticeSlot::Microphones,
+        NoticeLife::Held,
+        microphones_muted(),
+        None,
+    );
+    board.post(low_battery("MX"), None);
+    tokio::time::advance(NOTICE_LIFETIME + Duration::from_secs(1)).await;
+    board.end_due(Instant::now());
+    let published = board.published.borrow();
+    assert_eq!(published.notices.len(), 1);
+    assert_eq!(published.notices[0].kind, microphones_muted());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_held_notice_never_ends_on_its_own() {
+    let board = NoticeBoard::default();
+    board.put(
+        NoticeSlot::Microphones,
+        NoticeLife::Held,
+        microphones_muted(),
+        None,
+    );
+    assert_eq!(board.end_due(Instant::now() + NOTICE_LIFETIME * 100), None);
+    let started = Instant::now();
+    let since = board.observe(0).await.generation;
+    let unchanged = board.observe(since).await;
+    assert_eq!(unchanged.notices.len(), 1);
+    assert_eq!(started.elapsed(), OBSERVE_HOLD);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_put_in_the_same_slot_replaces_the_notice() {
+    let board = NoticeBoard::default();
+    board.put(
+        NoticeSlot::Microphones,
+        NoticeLife::Held,
+        microphones_muted(),
+        None,
+    );
+    let before = board.observe(0).await;
+    let live = NoticeKind::MicrophonesLive {
+        microphones: vec!["Mic".to_owned()],
+    };
+    board.put(
+        NoticeSlot::Microphones,
+        NoticeLife::Timed,
+        live.clone(),
+        None,
+    );
+    let after = board.observe(before.generation).await;
+    assert_eq!(after.notices.len(), 1);
+    assert_eq!(after.notices[0].kind, live);
+    assert!(after.notices[0].id > before.notices[0].id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn clear_held_removes_a_held_notice_only() {
+    let board = NoticeBoard::default();
+    assert!(!board.clear_held(NoticeSlot::Microphones), "empty slot");
+
+    board.put(
+        NoticeSlot::Microphones,
+        NoticeLife::Timed,
+        microphones_muted(),
+        None,
+    );
+    assert!(
+        !board.clear_held(NoticeSlot::Microphones),
+        "a timed notice is not held"
+    );
+    assert_eq!(board.observe(0).await.notices.len(), 1);
+
+    board.put(
+        NoticeSlot::Microphones,
+        NoticeLife::Held,
+        microphones_muted(),
+        None,
+    );
+    assert!(board.clear_held(NoticeSlot::Microphones));
+    assert!(board.observe(0).await.notices.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn observe_returns_when_a_held_notice_is_cleared() {
+    let board = std::sync::Arc::new(NoticeBoard::default());
+    board.put(
+        NoticeSlot::Microphones,
+        NoticeLife::Held,
+        microphones_muted(),
+        None,
+    );
+    let since = board.observe(0).await.generation;
+    let waiting = tokio::spawn({
+        let board = std::sync::Arc::clone(&board);
+        async move { board.observe(since).await }
+    });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(board.clear_held(NoticeSlot::Microphones));
+    let observed = waiting.await.expect("observer task");
+    assert!(observed.notices.is_empty());
 }

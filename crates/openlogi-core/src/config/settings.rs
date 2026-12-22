@@ -10,6 +10,7 @@ use az::SaturatingAs;
 use nutype::nutype;
 use serde::{Deserialize, Serialize};
 
+use super::privacy::PrivacySettings;
 use crate::binding::ButtonId;
 use crate::color::Rgb;
 use crate::device::ChangedOnLight;
@@ -325,6 +326,10 @@ pub struct AppSettings {
     /// OpenLogi switched to. **On by default.** Only Windows switches layouts.
     #[serde(default = "default_true")]
     pub layout_notices: bool,
+    /// Microphone privacy: which microphones the mute action acts on and how
+    /// its notice behaves. Written only when it differs from the default.
+    #[serde(default, skip_serializing_if = "PrivacySettings::is_default")]
+    pub privacy: PrivacySettings,
 }
 
 const SENSITIVITY_MIN: u8 = 1;
@@ -534,6 +539,7 @@ impl Default for AppSettings {
             animate_desktop_switch: true,
             elevation_notice: true,
             layout_notices: true,
+            privacy: PrivacySettings::default(),
         }
     }
 }

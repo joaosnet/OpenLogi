@@ -54,6 +54,14 @@ pub use input_layout::{
     input_layout_label, installed_input_layouts,
 };
 
+mod microphone;
+pub use microphone::{
+    Microphone, MicrophoneConnection, MicrophoneError, MuteState, microphones, set_microphone_mute,
+};
+
+mod session;
+pub use session::{SessionStart, mark_logon_session};
+
 /// Logitech's USB/Bluetooth vendor id (`0x046D`), widened from
 /// [`openlogi_core::hid::LOGITECH_VENDOR_ID`] because the hook's identity
 /// sources (IOKit, evdev) hand it back as a `u32`.

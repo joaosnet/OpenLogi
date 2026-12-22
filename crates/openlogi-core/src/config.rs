@@ -27,6 +27,7 @@ mod leftover;
 mod migrate;
 mod per_app;
 mod per_device;
+mod privacy;
 mod revision;
 mod settings;
 mod wheel_hold;
@@ -58,6 +59,7 @@ pub use layout_switch::{
     ParseInputLayoutError,
 };
 pub use leftover::{Leftover, LeftoverFold, LeftoverWinner, NotALeftover};
+pub use privacy::{ChosenMicrophone, MicrophoneTargets, PrivacySettings};
 pub use revision::ConfigRevision;
 pub use settings::LightSettings;
 pub use settings::{

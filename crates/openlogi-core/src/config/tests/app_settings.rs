@@ -297,3 +297,53 @@ fn layout_notices_stay_on_unless_turned_off() {
     cfg.app_settings.layout_notices = false;
     assert!(!write_and_read(&cfg).app_settings.layout_notices);
 }
+
+#[test]
+fn privacy_default_writes_no_table_and_old_files_load_it() {
+    let body = toml::to_string_pretty(&Config::default()).expect("serialize");
+    assert!(!body.contains("privacy"), "default privacy omitted: {body}");
+
+    let predating: Config = toml::from_str(
+        r"
+            schema_version = 11
+            [app_settings]
+            layout_notices = false
+        ",
+    )
+    .expect("config predating the privacy settings loads");
+    assert_eq!(predating.app_settings.privacy, PrivacySettings::default());
+    assert!(predating.app_settings.privacy.keep_after_restart);
+    assert!(predating.app_settings.privacy.notices);
+    assert!(!predating.app_settings.privacy.keep_notice);
+}
+
+#[test]
+fn privacy_full_value_roundtrips() {
+    let mut cfg = Config::default();
+    cfg.app_settings.privacy = PrivacySettings {
+        microphones: MicrophoneTargets::Chosen,
+        chosen_microphones: vec![
+            ChosenMicrophone {
+                id: "{0.0.1.00000000}.{abc}".to_owned(),
+                name: "Microphone (Realtek Audio)".to_owned(),
+            },
+            ChosenMicrophone {
+                id: "{0.0.1.00000000}.{def}".to_owned(),
+                name: "Headset".to_owned(),
+            },
+        ],
+        notices: false,
+        keep_notice: true,
+        keep_after_restart: false,
+    };
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(body.contains("microphones = \"chosen\""), "{body}");
+    assert_eq!(
+        write_and_read(&cfg).app_settings.privacy,
+        cfg.app_settings.privacy
+    );
+
+    cfg.app_settings.privacy.microphones = MicrophoneTargets::SystemDefault;
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(body.contains("microphones = \"system_default\""), "{body}");
+}

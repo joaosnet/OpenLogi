@@ -62,6 +62,8 @@ mod layout_switch;
 pub(crate) mod leftovers;
 mod light_adoption;
 mod lighting;
+#[cfg(target_os = "windows")]
+mod microphones;
 mod os_layout;
 mod pointer_speed;
 mod profile_scope;

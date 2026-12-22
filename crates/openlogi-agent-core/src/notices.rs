@@ -24,9 +24,40 @@ pub const NOTICE_LIFETIME: Duration = Duration::from_secs(8);
 /// A charge at or above which a battery that was low counts as charged again.
 const RECHARGED_PERCENT: u8 = 30;
 
+/// A place on the board that holds at most one notice; putting a new one
+/// there replaces it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeSlot {
+    /// The microphone mute notice, held while the microphones are muted.
+    Microphones,
+}
+
+/// How long a slot's notice stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeLife {
+    /// For [`NOTICE_LIFETIME`], like every other notice.
+    Timed,
+    /// Until it is replaced or cleared.
+    Held,
+}
+
 struct Posted {
     notice: Notice,
-    ends: Instant,
+    /// When the notice ends; `None` for a held notice, which never ends.
+    ends: Option<Instant>,
+    slot: Option<NoticeSlot>,
+}
+
+impl Posted {
+    /// Whether the notice is still up at `now`.
+    fn is_current(&self, now: Instant) -> bool {
+        self.ends.is_none_or(|ends| ends > now)
+    }
+
+    /// Whether this is the held notice in `slot`.
+    fn is_held_in(&self, slot: NoticeSlot) -> bool {
+        self.slot == Some(slot) && self.ends.is_none()
+    }
 }
 
 /// What a republish does with the locale the observation carries.
@@ -69,12 +100,52 @@ impl NoticeBoard {
         let mut posted = self.posted();
         // No overlay may be observing to end them, so a post drops what has
         // ended too: the list never grows past the notices still current.
-        posted.retain(|posted| posted.ends > now);
+        posted.retain(|posted| posted.is_current(now));
         posted.push(Posted {
             notice: Notice { id, kind },
-            ends: now + NOTICE_LIFETIME,
+            ends: Some(now + NOTICE_LIFETIME),
+            slot: None,
         });
         self.publish(&posted, Locale::Set(language));
+    }
+
+    /// Show `kind` in `slot`, replacing the notice the slot holds, for `life`,
+    /// in the UI locale `language`.
+    pub fn put(
+        &self,
+        slot: NoticeSlot,
+        life: NoticeLife,
+        kind: NoticeKind,
+        language: Option<String>,
+    ) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let now = Instant::now();
+        let ends = match life {
+            NoticeLife::Timed => Some(now + NOTICE_LIFETIME),
+            NoticeLife::Held => None,
+        };
+        let mut posted = self.posted();
+        posted.retain(|posted| posted.is_current(now) && posted.slot != Some(slot));
+        posted.push(Posted {
+            notice: Notice { id, kind },
+            ends,
+            slot: Some(slot),
+        });
+        self.publish(&posted, Locale::Set(language));
+    }
+
+    /// Remove the held notice in `slot`. Answers whether one was removed; a
+    /// timed notice in the slot is left to end on its own.
+    pub fn clear_held(&self, slot: NoticeSlot) -> bool {
+        let now = Instant::now();
+        let mut posted = self.posted();
+        let held = posted.iter().any(|posted| posted.is_held_in(slot));
+        let before = posted.len();
+        posted.retain(|posted| posted.is_current(now) && !posted.is_held_in(slot));
+        if held || posted.len() != before {
+            self.publish(&posted, Locale::Keep);
+        }
+        held
     }
 
     /// Serve one [`Agent::observe_notices`](openlogi_ipc::Agent::observe_notices):
@@ -104,11 +175,11 @@ impl NoticeBoard {
     fn end_due(&self, now: Instant) -> Option<Instant> {
         let mut posted = self.posted();
         let before = posted.len();
-        posted.retain(|posted| posted.ends > now);
+        posted.retain(|posted| posted.is_current(now));
         if posted.len() != before {
             self.publish(&posted, Locale::Keep);
         }
-        posted.iter().map(|posted| posted.ends).min()
+        posted.iter().filter_map(|posted| posted.ends).min()
     }
 
     /// Republish the notices with the `locale` given.

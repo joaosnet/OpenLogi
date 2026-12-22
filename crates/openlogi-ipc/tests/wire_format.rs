@@ -452,6 +452,32 @@ fn notices() {
     );
     assert_wire(
         &NoticeObservation {
+            generation: 4,
+            notices: vec![Notice {
+                id: 4,
+                kind: NoticeKind::MicrophonesMuted {
+                    microphones: vec!["Mic".into()],
+                },
+            }],
+            language: None,
+        },
+        "0401040201034d696300",
+    );
+    assert_wire(
+        &NoticeObservation {
+            generation: 5,
+            notices: vec![Notice {
+                id: 5,
+                kind: NoticeKind::MicrophonesLive {
+                    microphones: vec!["Mic".into()],
+                },
+            }],
+            language: None,
+        },
+        "0501050301034d696300",
+    );
+    assert_wire(
+        &NoticeObservation {
             generation: 1,
             notices: Vec::new(),
             language: None,

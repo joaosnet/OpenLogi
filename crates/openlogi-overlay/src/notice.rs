@@ -19,7 +19,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, size, svg,
 };
 use openlogi_ipc::{Notice, NoticeKind};
-use openlogi_ui::action_icons::{LOCK_KEY_ICON, LOW_BATTERY_ICON};
+use openlogi_ui::action_icons::{LOCK_KEY_ICON, LOW_BATTERY_ICON, MIC_ICON, MIC_OFF_ICON};
 use openlogi_ui::color::neutral;
 use tracing::warn;
 
@@ -191,6 +191,18 @@ pub(crate) fn notice_text(kind: &NoticeKind) -> NoticeText {
             device: layout.clone().into(),
             charge: None,
         },
+        NoticeKind::MicrophonesMuted { microphones } => NoticeText {
+            title: rust_i18n::t!("overlay.microphone_muted")
+                .into_owned()
+                .into(),
+            device: microphones.join(", ").into(),
+            charge: None,
+        },
+        NoticeKind::MicrophonesLive { microphones } => NoticeText {
+            title: rust_i18n::t!("overlay.microphone_on").into_owned().into(),
+            device: microphones.join(", ").into(),
+            charge: None,
+        },
     }
 }
 
@@ -199,6 +211,8 @@ fn notice_icon(kind: &NoticeKind) -> (&'static str, Hsla) {
     match kind {
         NoticeKind::LowBattery { .. } => (LOW_BATTERY_ICON, WARNING),
         NoticeKind::LayoutSwitched { .. } => (LOCK_KEY_ICON, DETAIL),
+        NoticeKind::MicrophonesMuted { .. } => (MIC_OFF_ICON, DETAIL),
+        NoticeKind::MicrophonesLive { .. } => (MIC_ICON, DETAIL),
     }
 }
 

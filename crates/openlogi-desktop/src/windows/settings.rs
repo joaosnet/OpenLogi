@@ -63,6 +63,9 @@ mod language;
 // where it has content. `SettingsPage::index` tracks the shift.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod permissions;
+// Privacy lists the microphones Windows reports, which only Windows can mute.
+#[cfg(target_os = "windows")]
+mod privacy;
 mod receivers;
 mod updates;
 
@@ -72,6 +75,16 @@ mod updates;
 pub enum SettingsPage {
     #[default]
     General,
+    /// Where Windows microphone muting is chosen. Only Windows registers it.
+    #[cfg(target_os = "windows")]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "only the tests open the page directly; no menu links to it yet"
+        )
+    )]
+    Privacy,
     Updates,
     /// Where Linux shows input-device access, which the agent needs to run.
     #[cfg(target_os = "linux")]
@@ -84,18 +97,21 @@ impl SettingsPage {
     fn index(self) -> usize {
         match self {
             Self::General => 0,
-            Self::Updates => 1,
-            #[cfg(target_os = "linux")]
-            Self::Permissions => 2,
-            // One lower on Windows: the Permissions page isn't registered
-            // there (see the `mod permissions` cfg).
-            Self::About => {
-                if cfg!(any(target_os = "macos", target_os = "linux")) {
-                    6
+            #[cfg(target_os = "windows")]
+            Self::Privacy => 1,
+            // Windows adds Privacy above Updates; elsewhere Updates is second.
+            Self::Updates => {
+                if cfg!(target_os = "windows") {
+                    2
                 } else {
-                    5
+                    1
                 }
             }
+            #[cfg(target_os = "linux")]
+            Self::Permissions => 2,
+            // Every platform has the same number of pages before About: Windows
+            // gains Privacy and lacks Permissions, the other two systems the reverse.
+            Self::About => 6,
         }
     }
 }
@@ -180,6 +196,9 @@ impl SettingsView {
             cx.observe_global::<crate::platform::installation::Installation>(|_, cx| cx.notify());
         let state_obs = Self::observe_state(window, cx);
         let activation_obs = Self::observe_registration_status(window, cx);
+        // Read the microphones when Settings opens, as well as on each activation.
+        #[cfg(all(target_os = "windows", not(test)))]
+        AppState::refresh_microphones(cx);
 
         let theme_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("appearance.filter_themes")));
@@ -321,6 +340,10 @@ impl SettingsView {
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh_registration_status(cx);
+                // Not under test: tests inject the microphone list and must not
+                // reach the real Core Audio read.
+                #[cfg(all(target_os = "windows", not(test)))]
+                AppState::refresh_microphones(cx);
             }
         })
     }
@@ -491,8 +514,10 @@ impl Render for SettingsView {
                 },
                 self.momentum_panel.clone(),
                 self.registration_status,
-            ))
-            .page(updates::updates_page(self.updater.clone()));
+            ));
+        #[cfg(target_os = "windows")]
+        let settings = settings.page(privacy::privacy_page(cx));
+        let settings = settings.page(updates::updates_page(self.updater.clone()));
         // Registered only where grants exist to manage — see the `mod
         // permissions` cfg for why Windows skips it.
         #[cfg(any(target_os = "macos", target_os = "linux"))]

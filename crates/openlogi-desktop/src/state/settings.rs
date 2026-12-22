@@ -9,6 +9,8 @@ use openlogi_core::config::{
     AppIcon, AppSettings, Appearance, AssetSourcePreference, DeviceViewMode, MomentumScrolling,
     MouseProfileTarget, ThumbwheelSensitivity, UiScale, VerticalScrollSensitivity,
 };
+#[cfg(target_os = "windows")]
+use openlogi_core::config::{ChosenMicrophone, MicrophoneTargets};
 use openlogi_core::hid::DeviceRoute;
 use openlogi_core::update_feed::UpdateChannel;
 
@@ -456,6 +458,98 @@ impl AppState {
         self.persist_and_reload("layout switch notices setting");
         StateEvent::SettingsChanged.into()
     }
+    /// Choose which microphones the mute action silences, and persist it. An
+    /// already-set value writes nothing and is still reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_microphone_targets(&mut self, targets: MicrophoneTargets) -> StateEvents {
+        if self.config.app_settings.privacy.microphones == targets {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.privacy.microphones = targets);
+        self.persist_and_reload("microphone mute targets");
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Add or remove one microphone from the chosen list, and persist it. Adding
+    /// an id already in the list only refreshes its stored name. Removing an id
+    /// not in the list writes nothing.
+    #[cfg(target_os = "windows")]
+    pub fn commit_microphone_chosen(
+        &mut self,
+        microphone: &ChosenMicrophone,
+        chosen: bool,
+    ) -> StateEvents {
+        let changed = self.config.edit(|config| {
+            let list = &mut config.app_settings.privacy.chosen_microphones;
+            match (
+                list.iter().position(|item| item.id == microphone.id),
+                chosen,
+            ) {
+                (Some(index), true) => {
+                    if list[index].name == microphone.name {
+                        return false;
+                    }
+                    list[index].name.clone_from(&microphone.name);
+                    true
+                }
+                (None, true) => {
+                    list.push(microphone.clone());
+                    true
+                }
+                (Some(index), false) => {
+                    list.remove(index);
+                    true
+                }
+                (None, false) => false,
+            }
+        });
+        if changed {
+            self.persist_and_reload("chosen microphones");
+        }
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Toggle the on-screen notice shown when a microphone is muted or turned
+    /// back on, and persist it. An already-set value writes nothing and is still
+    /// reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_privacy_notices(&mut self, enabled: bool) -> StateEvents {
+        if self.config.app_settings.privacy.notices == enabled {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.privacy.notices = enabled);
+        self.persist_and_reload("microphone notices setting");
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Keep the mute notice on screen while the microphones stay muted, and
+    /// persist it. An already-set value writes nothing and is still reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_privacy_keep_notice(&mut self, enabled: bool) -> StateEvents {
+        if self.config.app_settings.privacy.keep_notice == enabled {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.privacy.keep_notice = enabled);
+        self.persist_and_reload("keep microphone notice setting");
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Keep the microphones muted after the computer restarts, and persist it.
+    /// An already-set value writes nothing and is still reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_privacy_keep_after_restart(&mut self, enabled: bool) -> StateEvents {
+        if self.config.app_settings.privacy.keep_after_restart == enabled {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.privacy.keep_after_restart = enabled);
+        self.persist_and_reload("keep microphones muted after restart setting");
+        StateEvent::SettingsChanged.into()
+    }
+
     /// Toggle the administrator-mode notice in the main window and persist it.
     /// The window reads the new value on config reload; while off it shows no
     /// notice. An already-set value writes nothing and is still reported; disk

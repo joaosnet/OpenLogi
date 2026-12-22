@@ -53,6 +53,7 @@ use crate::hardware::{
     show_precision_led, write_pointer_speed_in_background,
 };
 use crate::layout_switch::{LayoutNotice, LayoutSwitcher, LayoutWatch, NoLayoutSwitcher};
+use crate::microphones::{MicrophoneMute, NoMicrophones, NoMuteMemory};
 use crate::notices::LowBatteryWatch;
 use crate::observable::ObservableState;
 use crate::pointer_speed::{AppWrite, ReloadChange, SavedSpeed, SpeedMouse, SpeedWrite};
@@ -772,6 +773,19 @@ pub struct Orchestrator {
     layout_switcher: Arc<dyn LayoutSwitcher>,
     /// The layouts each keyboard had before its connect switch.
     layout_watch: LayoutWatch,
+    /// Microphone mute: nothing until the agent installs the real one with
+    /// [`Self::set_microphone_mute`].
+    microphones: Arc<MicrophoneMute>,
+}
+
+/// The microphone service an orchestrator starts with: it knows no microphones
+/// until the agent installs the real one.
+fn idle_microphones(observable: &Arc<ObservableState>) -> Arc<MicrophoneMute> {
+    Arc::new(MicrophoneMute::new(
+        Arc::new(NoMicrophones),
+        Arc::new(NoMuteMemory::default()),
+        Arc::clone(observable),
+    ))
 }
 
 /// See [`Orchestrator::inventory`] (the field) — the agent-side superset of
@@ -979,6 +993,7 @@ impl Orchestrator {
             host_switch_links_tx,
             watched_lights_tx,
             shared,
+            microphones: idle_microphones(&observable),
             observable,
             low_battery: LowBatteryWatch::default(),
             layout_switcher: Arc::new(NoLayoutSwitcher),
@@ -987,6 +1002,7 @@ impl Orchestrator {
         orch.rebuild();
         orch.observable
             .set_launch_at_login(orch.config.app_settings.launch_at_login);
+        orch.configure_microphones();
         crate::watchers::pointer::set_profile_target(orch.config.app_settings.mouse_profile_target);
         orch
     }
@@ -995,6 +1011,31 @@ impl Orchestrator {
     /// no keyboard switches the input layout.
     pub fn set_layout_switcher(&mut self, switcher: Arc<dyn LayoutSwitcher>) {
         self.layout_switcher = switcher;
+    }
+
+    /// Install the operating system's microphone side. Until this is called,
+    /// the microphone action finds no microphones.
+    pub fn set_microphone_mute(&mut self, service: Arc<MicrophoneMute>) {
+        service.configure(
+            self.config.app_settings.privacy.clone(),
+            self.config.app_settings.language.clone(),
+        );
+        self.microphones = service;
+    }
+
+    /// The microphone mute service, shared so the action runs off the
+    /// orchestrator lock.
+    #[must_use]
+    pub fn microphone_mute(&self) -> Arc<MicrophoneMute> {
+        Arc::clone(&self.microphones)
+    }
+
+    /// Hand the microphone service the current privacy settings and language.
+    fn configure_microphones(&self) {
+        self.microphones.configure(
+            self.config.app_settings.privacy.clone(),
+            self.config.app_settings.language.clone(),
+        );
     }
 
     /// A cheap clone of the shared `Arc`s to hand to the watchers and hook.
@@ -2547,6 +2588,7 @@ impl Orchestrator {
         openlogi_inject::set_desktop_switch(desktop_switch(&self.config.app_settings));
         self.observable
             .set_launch_at_login(self.config.app_settings.launch_at_login);
+        self.configure_microphones();
         let retained_overrides: HashSet<String> = self
             .manual_light_overrides
             .keys()

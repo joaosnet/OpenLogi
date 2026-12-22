@@ -238,3 +238,34 @@ fn a_layout_switch_card_names_the_layout_and_has_no_charge() {
         }
     );
 }
+
+#[test]
+fn a_microphone_card_names_the_microphones_and_has_no_charge() {
+    let _locale = crate::tests::LOCALE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let muted = NoticeKind::MicrophonesMuted {
+        microphones: vec!["Headset".to_owned(), "Webcam".to_owned()],
+    };
+    assert_eq!(
+        notice_text(&muted),
+        NoticeText {
+            title: "Microphone muted".into(),
+            device: "Headset, Webcam".into(),
+            charge: None,
+        }
+    );
+    let live = NoticeKind::MicrophonesLive {
+        microphones: vec!["Headset".to_owned()],
+    };
+    assert_eq!(
+        notice_text(&live),
+        NoticeText {
+            title: "Microphone on".into(),
+            device: "Headset".into(),
+            charge: None,
+        }
+    );
+    assert_eq!(notice_icon(&muted).0, MIC_OFF_ICON);
+    assert_eq!(notice_icon(&live).0, MIC_ICON);
+}

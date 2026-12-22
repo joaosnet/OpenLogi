@@ -14,6 +14,10 @@ pub(crate) mod foreground;
 mod hook;
 #[cfg(target_os = "windows")]
 pub(crate) mod input_layout;
+#[cfg(target_os = "windows")]
+pub(crate) mod microphone;
+#[cfg(target_os = "windows")]
+pub(crate) mod session;
 
 #[cfg(target_os = "windows")]
 pub(crate) mod pointer;

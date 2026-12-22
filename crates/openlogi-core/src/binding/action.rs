@@ -264,6 +264,9 @@ pub enum Action {
     EasySwitchChannel2,
     /// Move the device to its third Easy-Switch channel.
     EasySwitchChannel3,
+    /// Mute or unmute the microphones OpenLogi acts on (see
+    /// `PrivacySettings`). Appended last: bincode encodes the variant index.
+    ToggleMicrophoneMute,
 }
 
 /// Which of a held chord's keys stay down for the lifetime of the press.
@@ -375,6 +378,7 @@ macro_rules! for_each_unit_action {
             VolumeUp "Volume Up" "actions.volume_up" Media Volume,
             VolumeDown "Volume Down" "actions.volume_down" Media VolumeDown,
             MuteVolume "Mute" "actions.mute" Media Mute,
+            ToggleMicrophoneMute "Mute Microphone" "actions.mute_microphone" Media MicOff,
             // DPI
             CycleDpiPresets "Cycle DPI Presets" "pointer.cycle_dpi_presets" Dpi Gauge,
             NextDpiPreset "Next DPI Preset" "pointer.next_dpi_preset" Dpi ArrowUp,
@@ -485,12 +489,15 @@ macro_rules! derive_action_core {
             ///
             /// [`Action::CustomShortcut`] is intentionally excluded — it is opened via
             /// "Record shortcut…" (P1.3), not selected from the catalog. Table rows
-            /// tagged `not_pickable` are excluded from the catalog the same way.
+            /// tagged `not_pickable` are excluded from the catalog the same way, and
+            /// so are actions this platform cannot perform (see
+            /// [`Action::is_offered_on_this_platform`]).
             #[must_use]
             pub fn catalog() -> Vec<Action> {
                 [ $( derive_action_core!(@item $variant $( $tag )?) ),* ]
                     .into_iter()
                     .flatten()
+                    .filter(|action| action.is_offered_on_this_platform())
                     .collect()
             }
         }
@@ -506,6 +513,19 @@ macro_rules! derive_action_core {
 for_each_unit_action!(derive_action_core);
 
 impl Action {
+    /// Whether this action can be offered in the pickers on the running platform.
+    ///
+    /// Every action is offered everywhere except [`Action::ToggleMicrophoneMute`],
+    /// which needs Windows Core Audio and is only offered on Windows. The variant
+    /// still exists elsewhere so saved bindings keep deserializing.
+    #[must_use]
+    pub fn is_offered_on_this_platform(&self) -> bool {
+        match self {
+            Self::ToggleMicrophoneMute => cfg!(target_os = "windows"),
+            _ => true,
+        }
+    }
+
     /// The zero-based Easy-Switch channel this action moves its device to,
     /// or `None` for any other action.
     #[must_use]

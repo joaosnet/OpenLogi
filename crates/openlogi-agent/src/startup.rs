@@ -15,6 +15,10 @@ use openlogi_agent_core::backlight_overlay::BacklightOverlayManager;
 use openlogi_agent_core::event_monitor::EventMonitor;
 #[cfg(target_os = "windows")]
 use openlogi_agent_core::layout_switch::SystemLayoutSwitcher;
+#[cfg(target_os = "windows")]
+use openlogi_agent_core::microphones::{
+    FileMuteMemory, MicrophoneMute, MuteMemory, NoMuteMemory, SystemMicrophones,
+};
 use openlogi_agent_core::observable::ObservableState;
 use openlogi_agent_core::orchestrator::{Orchestrator, SharedHandles};
 use openlogi_agent_core::runtime::scroll::{ScrollInputHandle, ScrollRuntime};
@@ -22,6 +26,8 @@ use openlogi_agent_core::runtime::{ActionDispatcher, ActionRequest, ActionRuntim
 use openlogi_agent_core::watchers::shutdown::{StopOutcome, WatcherHandle};
 use openlogi_agent_core::watchers::{self, gesture::GestureOutputs};
 use openlogi_core::config::Config;
+#[cfg(target_os = "windows")]
+use openlogi_core::paths::state_dir;
 #[cfg(target_os = "macos")]
 use openlogi_hook::Hook;
 use tokio::sync::Mutex;
@@ -65,7 +71,11 @@ pub(crate) async fn bootstrap(config: Config, shutdown: ShutdownRequestSender) -
     let orchestrator = Orchestrator::new(config, Arc::clone(&observable));
     #[cfg(target_os = "windows")]
     let orchestrator = with_system_layouts(orchestrator, &observable);
+    #[cfg(target_os = "windows")]
+    let orchestrator = with_system_microphones(orchestrator, &observable);
     let orchestrator = Arc::new(Mutex::new(orchestrator));
+    #[cfg(target_os = "windows")]
+    start_microphones(&orchestrator).await;
     let shared = orchestrator.lock().await.shared();
     let inputs = InputServices::start(&shared)?;
     let backlight_overlay = BacklightOverlayManager::default();
@@ -392,6 +402,48 @@ fn with_system_layouts(
 ) -> Orchestrator {
     orchestrator.set_layout_switcher(Arc::new(SystemLayoutSwitcher::new(Arc::clone(observable))));
     orchestrator
+}
+
+/// Install the real Windows microphone side. The muted-microphone memory lives
+/// in the agent's state directory, so a restart can unmute what OpenLogi muted.
+#[cfg(target_os = "windows")]
+fn with_system_microphones(
+    mut orchestrator: Orchestrator,
+    observable: &Arc<ObservableState>,
+) -> Orchestrator {
+    let memory: Arc<dyn MuteMemory> = match state_dir() {
+        Ok(dir) => Arc::new(FileMuteMemory::new(dir.join("muted-microphones.txt"))),
+        Err(error) => {
+            warn!(%error, "no state directory: muted microphones are remembered for this run only");
+            Arc::new(NoMuteMemory::default())
+        }
+    };
+    orchestrator.set_microphone_mute(Arc::new(MicrophoneMute::new(
+        Arc::new(SystemMicrophones),
+        memory,
+        Arc::clone(observable),
+    )));
+    orchestrator
+}
+
+/// Starts the agent-start microphone step and the watcher that clears a held
+/// notice once the microphones go live, in one detached task. Core Audio can
+/// stall on a bad driver, so agent start never waits for it: this returns as
+/// soon as the service is taken out of the orchestrator.
+#[cfg(target_os = "windows")]
+async fn start_microphones(orchestrator: &Mutex<Orchestrator>) {
+    let service = orchestrator.lock().await.microphone_mute();
+    tokio::spawn(async move {
+        let starting = Arc::clone(&service);
+        let started = tokio::task::spawn_blocking(move || {
+            starting.session_started(openlogi_hook::mark_logon_session());
+        })
+        .await;
+        if let Err(error) = started {
+            warn!(%error, "the microphone start step failed");
+        }
+        service.watch_held().await;
+    });
 }
 
 /// Seed the permission facts with non-prompting reads, so a client that

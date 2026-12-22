@@ -198,6 +198,8 @@ pub use succession::Identity;
 ///      appended — restart the GUI and agent without them.
 ///      `NoticeKind::LayoutSwitched` appended — the agent switched the Windows
 ///      input layout for a keyboard's connect or disconnect.
+///      `NoticeKind::{MicrophonesMuted, MicrophonesLive}` appended — the agent
+///      muted or unmuted the microphones.
 pub const PROTOCOL_VERSION: u32 = 46;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -921,6 +923,18 @@ pub enum NoticeKind {
         /// The display name of the layout now in use, e.g. "English (United
         /// States)".
         layout: String,
+    },
+    /// The agent muted the microphones; `microphones` names the devices
+    /// that were muted.
+    MicrophonesMuted {
+        /// The display names of the microphones that were muted.
+        microphones: Vec<String>,
+    },
+    /// The agent unmuted the microphones; `microphones` names the devices
+    /// that are live again.
+    MicrophonesLive {
+        /// The display names of the microphones that are live again.
+        microphones: Vec<String>,
     },
 }
 

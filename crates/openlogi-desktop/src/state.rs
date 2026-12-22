@@ -100,6 +100,10 @@ mod host_switch;
 mod inventory;
 mod layout_switch;
 pub(crate) use layout_switch::InputLayoutCatalog;
+#[cfg(target_os = "windows")]
+mod microphones;
+#[cfg(target_os = "windows")]
+pub(crate) use microphones::{MicrophoneRow, MicrophoneStatus, microphone_rows};
 mod light;
 mod lighting;
 mod load;
@@ -221,6 +225,9 @@ pub struct AppState {
     duration_steps: DurationSteps,
     /// The Windows input layouts last read for the keyboard card's choices.
     input_layouts: layout_switch::InputLayoutCatalog,
+    /// The microphones Windows reported at the last read, for the Privacy page.
+    #[cfg(target_os = "windows")]
+    microphones: Vec<openlogi_hook::Microphone>,
     /// Sender to the IPC client thread. The agent owns the hook and device I/O.
     ipc_commands: mpsc::UnboundedSender<crate::services::ipc::Command>,
     /// Camera-consent poll started by an in-app macOS prompt. The app-state
@@ -333,6 +340,8 @@ impl AppState {
             lights: LightSession::default(),
             duration_steps: DurationSteps::Short,
             input_layouts: layout_switch::InputLayoutCatalog::default(),
+            #[cfg(target_os = "windows")]
+            microphones: Vec::new(),
             disable_keys_reads: DisableKeysReads::default(),
             next_disable_keys_request_id: 0,
             ipc_commands,

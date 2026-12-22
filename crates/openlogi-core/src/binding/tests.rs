@@ -141,6 +141,18 @@ fn power_user_actions_excluded_from_catalog() {
 }
 
 #[test]
+#[cfg(target_os = "windows")]
+fn microphone_mute_is_offered_in_the_catalog_on_windows() {
+    assert!(Action::catalog().contains(&Action::ToggleMicrophoneMute));
+}
+
+#[test]
+#[cfg(not(target_os = "windows"))]
+fn microphone_mute_is_not_offered_in_the_catalog_off_windows() {
+    assert!(!Action::catalog().contains(&Action::ToggleMicrophoneMute));
+}
+
+#[test]
 fn power_user_actions_roundtrip_toml() {
     for action in [
         Action::TypeText("hello".into()),
@@ -491,6 +503,7 @@ fn persisted_action_variant_names_are_stable() {
         "ShowDesktop",
         "Sleep",
         "TapKeyHoldingModifiers",
+        "ToggleMicrophoneMute",
         "TogglePrecisionMode",
         "ToggleSmartShift",
         "TypeText",

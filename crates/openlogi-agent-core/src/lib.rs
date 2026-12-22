@@ -19,6 +19,7 @@ pub mod flow;
 pub mod hardware;
 pub mod layout_switch;
 pub mod lock_keys;
+pub mod microphones;
 pub mod notices;
 pub mod observable;
 pub mod orchestrator;
