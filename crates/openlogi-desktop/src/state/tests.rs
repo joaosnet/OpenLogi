@@ -64,6 +64,7 @@ mod lighting;
 mod os_layout;
 mod pointer_speed;
 mod profile_scope;
+mod reapply_on_reconnect;
 mod reload;
 mod report_rate;
 mod sidetone;

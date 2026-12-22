@@ -325,3 +325,40 @@ fn a_reconnect_clears_a_refusal_and_reads_the_mouse_again(cx: &mut gpui::TestApp
     cx.run_until_parked();
     assert_eq!(current_load(cx), Load::Ready(Arc::new(speed(0x0180))));
 }
+
+/// With "Reapply on reconnect" off the agent writes nothing on connect, so the
+/// mouse keeps the speed it had. The refusal stands through the reconnect and
+/// the mouse is still read again.
+#[gpui::test]
+fn a_reconnect_with_reapply_off_keeps_a_refusal(cx: &mut gpui::TestAppContext) {
+    let mut config = Config::ephemeral();
+    config.set_pointer_speed(KNOWN_MOUSE_KEY, speed(0x0180));
+    config.set_reapply_on_reconnect(KNOWN_MOUSE_KEY, false);
+    let resolver = AssetResolver::new();
+    let (commands, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let state = AppState::new(Sources {
+        inventories: &[mouse_on_receiver(true)],
+        ..Sources::in_memory(config, &resolver, commands)
+    });
+    let key = state.current_record().expect("mouse").device_key();
+    install(state, cx);
+    let route = answer_speed_read(&mut receiver, speed(0x0180));
+    cx.run_until_parked();
+    answer_write(cx, &key, Err(WriteError::AgentUnavailable));
+    answer_speed_read(&mut receiver, speed(0x0100));
+    cx.run_until_parked();
+    assert!(refused(cx));
+
+    refresh(cx, mouse_on_receiver(false));
+    refresh(cx, mouse_on_receiver(true));
+
+    assert!(
+        refused(cx),
+        "with reapply off nothing is written on connect, so the refusal stands"
+    );
+    assert_eq!(
+        answer_speed_read(&mut receiver, speed(0x0100)),
+        route,
+        "the reconnect still reads the mouse again"
+    );
+}

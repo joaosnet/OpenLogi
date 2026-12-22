@@ -345,6 +345,14 @@ Common device fields are:
 - `keep_os_layout` for keyboards whose key layout software can set (HID++
   `0x4531`): absent or `true` keeps the layout on the host OS, as Logi Options+
   does; `false` leaves the keyboard's layout to its own shortcuts
+- `reapply_on_reconnect` for keyboards and mice: absent or `true` has the agent
+  write the device's saved settings (wheel mode, DPI, report rate, SmartShift,
+  pointer speed, lighting, Fn lock, press force, key layout and disabled keys)
+  each time the device connects, when OpenLogi starts and after the computer
+  wakes; `false` leaves the device as it arrives. A setting you change in the
+  app while the device is connected is still written, and so is the speed of
+  precision mode. The app stores only `false`. Standalone lights and cameras
+  have no such switch
 - `report_rate` for mice with an adjustable report rate (HID++ `0x8060` or
   `0x8061`), in hertz. The agent writes it when the mouse reconnects over a
   connection that offers that rate; absent leaves the mouse's own rate

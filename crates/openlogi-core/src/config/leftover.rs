@@ -479,6 +479,7 @@ fn merge_settings(base: &mut DeviceConfig, other: DeviceConfig, route_key: &str)
         host_switch_targets,
         fn_lock,
         keep_os_layout,
+        reapply_on_reconnect,
         report_rate,
         pointer_speed,
         force_sensing,
@@ -526,6 +527,7 @@ fn merge_settings(base: &mut DeviceConfig, other: DeviceConfig, route_key: &str)
     fill_option(&mut base.momentum_scrolling, momentum_scrolling);
     fill_option(&mut base.fn_lock, fn_lock);
     fill_option(&mut base.keep_os_layout, keep_os_layout);
+    fill_option(&mut base.reapply_on_reconnect, reapply_on_reconnect);
     fill_option(&mut base.report_rate, report_rate);
     fill_option(&mut base.pointer_speed, pointer_speed);
     fill_option(&mut base.force_sensing, force_sensing);
@@ -625,6 +627,7 @@ fn settings_conflict(a: &DeviceConfig, b: &DeviceConfig, route_key: &str) -> boo
         host_switch_targets: a_host_switch_targets,
         fn_lock: a_fn_lock,
         keep_os_layout: a_keep_os_layout,
+        reapply_on_reconnect: a_reapply_on_reconnect,
         report_rate: a_report_rate,
         pointer_speed: a_pointer_speed,
         force_sensing: a_force_sensing,
@@ -663,6 +666,7 @@ fn settings_conflict(a: &DeviceConfig, b: &DeviceConfig, route_key: &str) -> boo
         host_switch_targets: b_host_switch_targets,
         fn_lock: b_fn_lock,
         keep_os_layout: b_keep_os_layout,
+        reapply_on_reconnect: b_reapply_on_reconnect,
         report_rate: b_report_rate,
         pointer_speed: b_pointer_speed,
         force_sensing: b_force_sensing,
@@ -740,6 +744,10 @@ fn settings_conflict(a: &DeviceConfig, b: &DeviceConfig, route_key: &str) -> boo
         || both_set(a_momentum_scrolling.as_ref(), b_momentum_scrolling.as_ref())
         || both_set(a_fn_lock.as_ref(), b_fn_lock.as_ref())
         || both_set(a_keep_os_layout.as_ref(), b_keep_os_layout.as_ref())
+        || both_set(
+            a_reapply_on_reconnect.as_ref(),
+            b_reapply_on_reconnect.as_ref(),
+        )
         || both_set(a_report_rate.as_ref(), b_report_rate.as_ref())
         || both_set(a_pointer_speed.as_ref(), b_pointer_speed.as_ref())
         || both_set(a_force_sensing.as_ref(), b_force_sensing.as_ref())

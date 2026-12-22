@@ -8,16 +8,16 @@ use openlogi_device::test_support::publish_scripted_channel;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 pub(super) struct Keyboard {
-    route: DeviceRoute,
+    pub(super) route: DeviceRoute,
     disabled: Arc<AtomicU8>,
     writes: Arc<std::sync::Mutex<Vec<u8>>>,
     requested_features: Arc<std::sync::Mutex<Vec<u16>>>,
     reports: openlogi_device::replay::ReplayChannelHandle,
-    write_notice: Arc<tokio::sync::Notify>,
+    pub(super) write_notice: Arc<tokio::sync::Notify>,
 }
 
 impl Keyboard {
-    async fn publish(shared: &SharedHandles) -> Self {
+    pub(super) async fn publish(shared: &SharedHandles) -> Self {
         let route = DeviceRoute::Direct {
             vendor_id: 0x046d,
             product_id: 0xb35b,
@@ -92,14 +92,14 @@ impl Keyboard {
         assert_eq!(*self.writes.lock().expect("writes"), expected);
     }
 
-    fn clear_requested_features(&self) {
+    pub(super) fn clear_requested_features(&self) {
         self.requested_features
             .lock()
             .expect("requested features")
             .clear();
     }
 
-    fn assert_only_disable_keys_feature(&self) {
+    pub(super) fn assert_only_disable_keys_feature(&self) {
         assert_eq!(
             *self.requested_features.lock().expect("requested features"),
             vec![0x4521],
@@ -128,7 +128,9 @@ async fn finish(worker: Option<std::thread::JoinHandle<()>>) {
 
 /// Start after the boot ladder has drained with `config` already published to
 /// the Disable Keys policy owner.
-async fn keyboard_after_boot(config: Config) -> (Orchestrator, Keyboard, DeviceInventory) {
+pub(super) async fn keyboard_after_boot(
+    config: Config,
+) -> (Orchestrator, Keyboard, DeviceInventory) {
     let mut orchestrator = orchestrator(config);
     let mut inventory = direct_inventory(None, [1, 2, 3, 4]);
     inventory.receiver.product_id = 0xb35b;

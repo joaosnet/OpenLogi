@@ -91,6 +91,38 @@ fn unset_keep_os_layout_is_omitted_from_toml() {
 }
 
 #[test]
+fn reapply_on_reconnect_defaults_on_and_roundtrips_per_device() {
+    let mut cfg = Config::default();
+    // On for any device until the user turns it off.
+    assert!(cfg.reapply_on_reconnect("2b042"));
+    cfg.set_reapply_on_reconnect("2b042", false);
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(body.contains("reapply_on_reconnect = false"), "{body}");
+    let restored = write_and_read(&cfg);
+    assert!(!restored.reapply_on_reconnect("2b042"));
+    assert!(restored.reapply_on_reconnect("absent"));
+    cfg.set_reapply_on_reconnect("2b042", true);
+    assert_eq!(cfg.devices["2b042"].reapply_on_reconnect, None);
+    assert!(write_and_read(&cfg).reapply_on_reconnect("2b042"));
+}
+
+#[test]
+fn reapply_on_reconnect_on_leaves_no_line_in_toml() {
+    let mut cfg = Config::default();
+    cfg.set_invert_scroll("2b042", true);
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(!body.contains("reapply_on_reconnect"), "{body}");
+    // Turning it on for a device with no entry creates none.
+    cfg.set_reapply_on_reconnect("absent", true);
+    assert!(!cfg.devices.contains_key("absent"));
+    // Off, then back on, drops the line again.
+    cfg.set_reapply_on_reconnect("2b042", false);
+    cfg.set_reapply_on_reconnect("2b042", true);
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(!body.contains("reapply_on_reconnect"), "{body}");
+}
+
+#[test]
 fn smooth_wheel_defaults_off_and_roundtrips_per_device() {
     let mut cfg = Config::default();
     assert!(!cfg.smooth_wheel("mouse"));

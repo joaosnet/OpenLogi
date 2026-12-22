@@ -997,7 +997,8 @@ pub(super) fn settings_moved(old: &[DeviceRecord], new: &[DeviceRecord]) -> Vec<
 
 /// The devices in `new` that came back online since `old`: offline before,
 /// or online on another route. The agent writes their saved settings again
-/// when they connect.
+/// when they connect, unless "Reapply on reconnect" is off for the device;
+/// the per-setting callers decide what that means for each mark.
 pub(super) fn reconnected(old: &[DeviceRecord], new: &[DeviceRecord]) -> Vec<DeviceKey> {
     new.iter()
         .filter(|new| {

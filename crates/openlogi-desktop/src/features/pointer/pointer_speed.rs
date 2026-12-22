@@ -10,7 +10,10 @@
 //! so, because the slider keeps showing the saved speed.
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Window, div};
+use gpui::{
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Window,
+    div,
+};
 use gpui_kit::component::slider::Slider;
 use openlogi_core::hid::PointerSpeed;
 
@@ -29,6 +32,9 @@ pub(super) struct PointerSpeedFacts {
     reachable: bool,
     /// The mouse refused the last write and does not read the saved speed.
     refused: bool,
+    /// Whether a reconnect clears that refusal, so the note can say the
+    /// speed is applied on reconnect. `false` with "Reapply on reconnect" off.
+    reapplies_on_reconnect: bool,
 }
 
 impl PointerSpeedFacts {
@@ -46,6 +52,7 @@ impl PointerSpeedFacts {
             speed: state.current_pointer_speed(),
             reachable: record.route.is_some(),
             refused: state.current_pointer_speed_refused(),
+            reapplies_on_reconnect: state.current_pointer_speed_reapplies_on_reconnect(),
         })
     }
 
@@ -115,6 +122,7 @@ pub(super) fn pointer_speed_section(
         load,
         reachable,
         refused,
+        reapplies_on_reconnect,
         ..
     } = facts;
     let body: AnyElement = match (load, slider) {
@@ -157,8 +165,86 @@ pub(super) fn pointer_speed_section(
             row.hint(
                 div()
                     .debug_selector(|| "pointer-speed-refusal".into())
-                    .child(tr!("pointer.pointer_speed_not_applied")),
+                    .child(refusal_note(reapplies_on_reconnect)),
             )
         })
         .into_any_element()
+}
+
+/// The note under the slider when the mouse refused the speed. With
+/// "Reapply on reconnect" on, the agent applies the saved speed when the mouse
+/// reconnects, so the note says so. With the switch off nothing is applied on
+/// connect, so the note does not promise it.
+fn refusal_note(reapplies_on_reconnect: bool) -> SharedString {
+    if reapplies_on_reconnect {
+        tr!("pointer.pointer_speed_not_applied")
+    } else {
+        tr!("pointer.pointer_speed_not_applied_kept")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Context, IntoElement, Render, TestAppContext, Window, px, size};
+    use openlogi_core::hid::PointerSpeed;
+
+    use super::{PointerSpeedFacts, pointer_speed_section, refusal_note};
+    use crate::services::i18n::LOCALE_LOCK;
+    use crate::state::{DeviceKey, PointerSpeedLoad};
+    use crate::ui::theme;
+
+    /// The section for a reachable mouse whose speed the mouse refused.
+    struct RefusedRow {
+        reapplies_on_reconnect: bool,
+    }
+
+    impl Render for RefusedRow {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let facts = PointerSpeedFacts {
+                key: DeviceKey::from("direct:046d:4082:unit:a3938cae0"),
+                load: PointerSpeedLoad::Unknown,
+                speed: Some(PointerSpeed::try_new(0x0180).expect("a speed in range")),
+                reachable: true,
+                refused: true,
+                reapplies_on_reconnect: self.reapplies_on_reconnect,
+            };
+            pointer_speed_section(facts, None, theme::palette(cx))
+        }
+    }
+
+    fn draw(cx: &mut TestAppContext, reapplies_on_reconnect: bool) -> &mut gpui::VisualTestContext {
+        cx.update(gpui_kit::init);
+        let (_view, cx) = cx.add_window_view(|_, _| RefusedRow {
+            reapplies_on_reconnect,
+        });
+        cx.simulate_resize(size(px(800.), px(600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx
+    }
+
+    #[gpui::test]
+    fn a_refusal_with_reapply_on_says_the_speed_is_applied_on_reconnect(cx: &mut TestAppContext) {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let cx = draw(cx, true);
+
+        assert!(cx.debug_bounds("pointer-speed-refusal").is_some());
+        assert_eq!(
+            refusal_note(true).as_ref(),
+            "The mouse didn't take this speed. OpenLogi applies it when the mouse reconnects."
+        );
+    }
+
+    #[gpui::test]
+    fn a_refusal_with_reapply_off_does_not_promise_a_reconnect_write(cx: &mut TestAppContext) {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let cx = draw(cx, false);
+
+        assert!(cx.debug_bounds("pointer-speed-refusal").is_some());
+        assert_eq!(
+            refusal_note(false).as_ref(),
+            "The mouse didn't take this speed."
+        );
+    }
 }

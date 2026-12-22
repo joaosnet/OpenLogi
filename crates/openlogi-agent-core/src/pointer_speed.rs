@@ -349,14 +349,42 @@ impl PointerSpeeds {
         saved: SavedSpeed,
     ) -> Option<SpeedWrite> {
         let state = self.lock();
+        self.owed_locked(&state, key, route, saved).or_else(|| {
+            saved
+                .value()
+                .map(|target| self.write(route.clone(), target, None))
+        })
+    }
+
+    /// The part of [`Self::reapply`] that the agent owes the mouse `key`
+    /// names whatever its saved speed: the precision speed while its mode is
+    /// on, or the restore its ended mode still owes. `None` when neither
+    /// applies. A reconnect with the reapply switch off issues only this, so
+    /// the agent's own runtime state reaches the mouse without the saved
+    /// settings.
+    pub(crate) fn owed_write(
+        &self,
+        key: &str,
+        route: &DeviceRoute,
+        saved: SavedSpeed,
+    ) -> Option<SpeedWrite> {
+        let state = self.lock();
+        self.owed_locked(&state, key, route, saved)
+    }
+
+    /// [`Self::owed_write`] under a lock the caller holds, so the mode is read
+    /// and the write numbered in one step.
+    fn owed_locked(
+        &self,
+        state: &State,
+        key: &str,
+        route: &DeviceRoute,
+        saved: SavedSpeed,
+    ) -> Option<SpeedWrite> {
         if state.precision.contains(key) {
             return Some(self.precision_write(route.clone(), saved));
         }
-        let Some(restore) = state.pending_restore(key) else {
-            return saved
-                .value()
-                .map(|target| self.write(route.clone(), target, None));
-        };
+        let restore = state.pending_restore(key)?;
         Some(self.write(route.clone(), saved.restored(), Some(restore)))
     }
 
@@ -563,6 +591,13 @@ impl PointerSpeeds {
             restore: None,
             led: Some(true),
         }
+    }
+
+    /// How many pointer-speed writes were requested for `route`, so a test can
+    /// tell whether a reconnect pass issued one.
+    #[cfg(test)]
+    pub(crate) fn requested(&self, route: &DeviceRoute) -> u64 {
+        self.order.requested(route)
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

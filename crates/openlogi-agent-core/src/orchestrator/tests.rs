@@ -44,6 +44,7 @@ mod os_layout;
 mod pointer_speed;
 mod publication;
 mod reapply;
+mod reconnect_switch;
 mod saved_settings;
 
 /// An orchestrator wired to a state cell nobody subscribes to. The publishing

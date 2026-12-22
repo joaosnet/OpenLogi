@@ -1143,6 +1143,9 @@ fn configuration_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoEleme
     let content = v_flex()
         .gap_3()
         .child(device_enabled_row(device_enabled, pal))
+        .when_some(reapply_row_for_current(cx, pal), |content, row| {
+            content.child(row)
+        })
         .when_some(leftovers_row_for_current(cx, pal), |content, row| {
             content.child(row)
         })
@@ -1177,6 +1180,61 @@ fn configuration_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoEleme
         tr!("device.configuration"),
         Icon::new(IconName::Folder),
         content,
+    )
+}
+
+/// The "Reapply on reconnect" row for the current device, shown only for a
+/// persistent HID++ device. It stays visible but greyed and inert while
+/// "Manage this device" is off, and then shows the stored value.
+fn reapply_row_for_current(cx: &App, pal: Palette) -> Option<impl IntoElement> {
+    let state = AppState::try_read(cx)?;
+    let record = state.current_record()?;
+    let reapply = state.current_reapply_on_reconnect()?;
+    let managed = state.device_enabled(&record.config_key);
+    let key = record.device_key();
+    Some(reapply_on_reconnect_row(
+        key,
+        record.kind,
+        reapply,
+        managed,
+        pal,
+    ))
+}
+
+/// The description under "Reapply on reconnect", chosen by what the device is:
+/// keyboards keep their Fn lock and similar settings, mice their DPI and
+/// similar, and any other persistent device gets the general wording.
+fn reapply_description(kind: DeviceKind) -> SharedString {
+    match kind {
+        DeviceKind::Keyboard => tr!("device.reapply_on_reconnect_keyboard"),
+        DeviceKind::Mouse | DeviceKind::Trackball => {
+            tr!("device.reapply_on_reconnect_mouse")
+        }
+        _ => tr!("device.reapply_on_reconnect_other"),
+    }
+}
+
+/// The "Reapply on reconnect" toggle. Writes go through `commit_reapply_on_reconnect`.
+fn reapply_on_reconnect_row(
+    key: DeviceKey,
+    kind: DeviceKind,
+    reapply: bool,
+    managed: bool,
+    pal: Palette,
+) -> impl IntoElement {
+    toggle_row(
+        "reapply-on-reconnect-row",
+        pal,
+        tr!("device.reapply_on_reconnect"),
+        reapply_description(kind),
+        Toggle::new("reapply-on-reconnect")
+            .selected(reapply)
+            .disabled(!managed)
+            .on_change(move |on, _window, cx| {
+                let on = *on;
+                let key = key.clone();
+                AppState::apply(cx, |state| state.commit_reapply_on_reconnect(&key, on));
+            }),
     )
 }
 
@@ -1350,7 +1408,8 @@ mod tests {
     use openlogi_core::config::{Config, MomentumScrolling};
 
     use super::{
-        HiresWheel, device_enabled_row, elided_key, smooth_wheel_caption, smooth_wheel_row,
+        HiresWheel, device_enabled_row, elided_key, reapply_description, smooth_wheel_caption,
+        smooth_wheel_row,
     };
     use crate::services::assets::AssetResolver;
     use crate::services::i18n::LOCALE_LOCK;
@@ -1581,6 +1640,213 @@ mod tests {
             switch.left() >= row.left() && switch.right() <= row.right(),
             "switch {switch:?} must sit inside its row {row:?}"
         );
+    }
+
+    /// Hosts the "Reapply on reconnect" row for the selected device.
+    struct ReapplyRowHost;
+
+    impl Render for ReapplyRowHost {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(360.))
+                .children(super::reapply_row_for_current(cx, theme::palette(cx)))
+        }
+    }
+
+    /// Installs `state` as the global app state and draws the row host.
+    fn reapply_row_window(cx: &mut TestAppContext, state: AppState) -> &mut VisualTestContext {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            let state = cx.new(|_| state);
+            AppState::set_global(state, cx);
+        });
+        let (_view, cx) = cx.add_window_view(|_, _| ReapplyRowHost);
+        cx.simulate_resize(size(px(800.), px(600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx
+    }
+
+    /// The mouse on its cable, with its Direct route, as the other GPUI tests
+    /// see it.
+    fn mouse_state(config: Config, persistence: crate::state::ConfigPersistence) -> AppState {
+        let resolver = AssetResolver::new();
+        let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        AppState::new(Sources {
+            inventories: &[direct_inventory([0xa3, 0x93, 0xca, 0xe0])],
+            persistence,
+            ..Sources::in_memory(config, &resolver, commands)
+        })
+    }
+
+    /// The row's description is picked from the kind of device it sits on.
+    #[test]
+    fn the_reapply_text_follows_the_device_kind() {
+        use openlogi_core::device::DeviceKind;
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        assert_eq!(
+            reapply_description(DeviceKind::Keyboard).as_ref(),
+            "Sends the device its saved settings, such as Fn lock, when it connects again."
+        );
+        for kind in [DeviceKind::Mouse, DeviceKind::Trackball] {
+            assert_eq!(
+                reapply_description(kind).as_ref(),
+                "Sends the device its saved settings, such as DPI, when it connects again."
+            );
+        }
+        assert_eq!(
+            reapply_description(DeviceKind::Camera).as_ref(),
+            "Sends the device its saved settings when it connects again."
+        );
+    }
+
+    #[gpui::test]
+    fn the_reapply_row_is_shown_for_a_mouse(cx: &mut TestAppContext) {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let state = mouse_state(
+            Config::ephemeral(),
+            crate::state::ConfigPersistence::ReadOnly("not written".into()),
+        );
+        let cx = reapply_row_window(cx, state);
+        assert!(cx.debug_bounds("reapply-on-reconnect-row").is_some());
+    }
+
+    #[gpui::test]
+    fn the_reapply_row_is_shown_for_a_keyboard(cx: &mut TestAppContext) {
+        use openlogi_core::device::DeviceKind;
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let resolver = AssetResolver::new();
+        let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let mut inventory = direct_inventory([0x4f, 0x4c, 0x44, 0x02]);
+        inventory.paired[0].kind = DeviceKind::Keyboard;
+        inventory.paired[0].codename = Some("Test keyboard".into());
+        let state = AppState::new(Sources {
+            inventories: &[inventory],
+            ..Sources::in_memory(Config::ephemeral(), &resolver, commands)
+        });
+        let cx = reapply_row_window(cx, state);
+        assert!(cx.debug_bounds("reapply-on-reconnect-row").is_some());
+    }
+
+    #[gpui::test]
+    fn the_reapply_row_is_hidden_for_a_camera(cx: &mut TestAppContext) {
+        use openlogi_camera::Camera;
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let camera = Camera {
+            name: "Logitech BRIO".into(),
+            unique_id: "0x1123000046d0893".into(),
+            serial_number: None,
+            vendor_id: 0x046d,
+            product_id: 0x0893,
+            max_resolution: None,
+            max_fps: None,
+        };
+        let resolver = AssetResolver::new();
+        let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let state = AppState::new(Sources {
+            cameras: std::slice::from_ref(&camera),
+            ..Sources::in_memory(Config::ephemeral(), &resolver, commands)
+        });
+        let cx = reapply_row_window(cx, state);
+        assert!(cx.debug_bounds("reapply-on-reconnect-row").is_none());
+    }
+
+    #[gpui::test]
+    fn the_reapply_row_is_hidden_for_a_standalone_light(cx: &mut TestAppContext) {
+        use crate::state::tests::device_list;
+        use openlogi_fixture::{CANONICAL_DEVICE_PROFILE_JSON, DeviceProfile};
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let profile: DeviceProfile =
+            serde_json::from_str(CANONICAL_DEVICE_PROFILE_JSON).expect("canonical profile parses");
+        let resolver = AssetResolver::new();
+        let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let mut state = AppState::new(Sources::in_memory(Config::ephemeral(), &resolver, commands));
+        let _ =
+            state.apply_agent_snapshot(&device_list::snapshot_candidate(&profile), &resolver, &[]);
+        let index = state
+            .devices()
+            .iter()
+            .position(|record| record.unit_id == [79, 76, 68, 4])
+            .expect("the canonical light is projected");
+        let _ = state.select_device(index);
+        let cx = reapply_row_window(cx, state);
+        assert!(cx.debug_bounds("reapply-on-reconnect-row").is_none());
+    }
+
+    #[gpui::test]
+    fn clicking_the_reapply_switch_turns_it_off_and_persists_it(cx: &mut TestAppContext) {
+        use crate::state::ConfigPersistence;
+        use openlogi_core::config::ConfigFile;
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(openlogi_core::paths::CONFIG_FILE);
+        let (config, file) = ConfigFile::load_from_path(&path).unwrap();
+        let state = mouse_state(config, ConfigPersistence::UserFile(file));
+        let cx = reapply_row_window(cx, state);
+        let control = cx
+            .debug_bounds("reapply-on-reconnect-row-control")
+            .expect("the row renders its switch");
+
+        cx.simulate_click(control.center(), Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        cx.read(|cx| {
+            let state = AppState::try_read(cx).expect("state installed");
+            assert_eq!(state.current_reapply_on_reconnect(), Some(false));
+        });
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("reapply_on_reconnect = false"),
+            "the switch writes the opt-out: {text}"
+        );
+    }
+
+    #[gpui::test]
+    fn the_reapply_switch_is_greyed_and_inert_while_the_device_is_not_managed(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::state::ConfigPersistence;
+        use openlogi_core::config::ConfigFile;
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(openlogi_core::paths::CONFIG_FILE);
+        let (mut config, file) = ConfigFile::load_from_path(&path).unwrap();
+        config.set_device_enabled(KNOWN_MOUSE_KEY, false);
+        config.set_reapply_on_reconnect(KNOWN_MOUSE_KEY, false);
+        let state = mouse_state(config, ConfigPersistence::UserFile(file));
+        let cx = reapply_row_window(cx, state);
+        let row = cx
+            .debug_bounds("reapply-on-reconnect-row")
+            .expect("the row stays visible while the device is not managed");
+        let control = cx
+            .debug_bounds("reapply-on-reconnect-row-control")
+            .expect("the row renders its switch");
+        assert!(row.size.width > px(0.));
+        cx.read(|cx| {
+            let state = AppState::try_read(cx).expect("state installed");
+            assert_eq!(state.current_reapply_on_reconnect(), Some(false));
+        });
+        let before = std::fs::read_to_string(&path).unwrap_or_default();
+
+        cx.simulate_click(control.center(), Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        cx.read(|cx| {
+            let state = AppState::try_read(cx).expect("state installed");
+            assert_eq!(
+                state.current_reapply_on_reconnect(),
+                Some(false),
+                "a disabled switch does nothing when clicked"
+            );
+        });
+        let after = std::fs::read_to_string(&path).unwrap_or_default();
+        assert_eq!(before, after, "the click writes nothing to the config file");
     }
 
     /// Hosts the smooth-wheel row at a card-like width for a device whose

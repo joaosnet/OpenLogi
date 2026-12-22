@@ -186,9 +186,11 @@ impl AppState {
         StateEvent::ForceSensingChanged(key.clone()).into()
     }
 
-    /// `key`'s device came back online. The agent writes the saved force
-    /// again when a device connects, so a refused write no longer stands,
-    /// and the device is read again so the slider follows it.
+    /// `key`'s device came back online. A refused press-force write is never
+    /// saved, and the slider shows the device's reading, which is asked again
+    /// here. So the refusal note is about a request that no longer exists, and
+    /// the mark is cleared on every reconnect. The reading is asked again so
+    /// the slider follows the device.
     pub(super) fn force_sensing_reconnected(&mut self, key: &DeviceKey) {
         self.pointer.refused_force_sensing.remove(key);
         self.pointer.reads.refresh_force_sensing(key);

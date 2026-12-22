@@ -949,3 +949,38 @@ pub(super) fn pick_current(devices: &[AgentDevice], saved: Option<&str>) -> usiz
 pub(super) fn is_hidpp_device(device: &AgentDevice) -> bool {
     !matches!(device.route, Some(DeviceRoute::RawHid { .. }))
 }
+
+/// Whether arriving on `dev` (a reconnect, a first sighting, a resume or a
+/// confirming pass) pushes its saved volatile settings. The one owner of the
+/// "Reapply on reconnect" switch. A raw-HID device has no such switch and
+/// always gets them.
+pub(super) fn reconnect_writes_settings(config: &Config, dev: &AgentDevice) -> bool {
+    !is_hidpp_device(dev) || config.reapply_on_reconnect(&dev.config_key)
+}
+
+/// The `targets` whose reconnect writes the switch lets through, in order.
+pub(super) fn reconnect_writing(
+    config: &Config,
+    devices: &[AgentDevice],
+    targets: &[usize],
+) -> Vec<usize> {
+    targets
+        .iter()
+        .copied()
+        .filter(|&idx| reconnect_writes_settings(config, &devices[idx]))
+        .collect()
+}
+
+/// Whether the native wheel write for `dev` is skipped. A device whose
+/// reconnect switch is off gets one only when the wheel mode the agent wants
+/// for it changed: `wanted_before` is that mode before the change being
+/// applied (`None` when the device was missing from the snapshot taken then,
+/// which writes it), and `wanted_now` the mode after it.
+pub(super) fn wheel_write_skipped(
+    config: &Config,
+    dev: &AgentDevice,
+    wanted_before: Option<&Option<WheelModeChange>>,
+    wanted_now: Option<WheelModeChange>,
+) -> bool {
+    !reconnect_writes_settings(config, dev) && wanted_before == Some(&wanted_now)
+}

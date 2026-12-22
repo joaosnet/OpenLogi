@@ -234,3 +234,124 @@ fn an_offline_dpi_mouse_whose_mode_a_reload_ends_reconnects_at_its_default_dpi()
         .expect("a write owed to the reconnect");
     assert_eq!(write.target, SpeedTarget::Dpi(DpiTarget::Default));
 }
+
+/// An orchestrator whose only mouse is [`scaled_mouse`], online, not in
+/// precision mode.
+fn orchestrator_with_mouse(config: Config) -> Orchestrator {
+    let mut orch = orchestrator(config);
+    orch.devices = vec![scaled_mouse()];
+    orch.publish_device_runtime();
+    orch
+}
+
+/// Runs the reconnect pass for `orch`'s mouse and returns how many
+/// pointer-speed writes it requested.
+fn reconnect_speed_writes(orch: &Orchestrator) -> u64 {
+    let route = orch.devices[0].route.clone().expect("a route");
+    let before = orch.shared.pointer_speeds.requested(&route);
+    orch.reapply_volatile_settings(&orch.devices[0], &orch.devices);
+    orch.shared.pointer_speeds.requested(&route) - before
+}
+
+/// Switched off, a precision mode that is on still gets its write on reconnect.
+#[test]
+fn a_switched_off_mouse_in_precision_mode_still_gets_its_precision_write() {
+    let mut config = Config::default();
+    config.set_reapply_on_reconnect("a", false);
+    let orch = orchestrator_in_precision(config);
+
+    assert_eq!(reconnect_speed_writes(&orch), 1);
+}
+
+/// Switched off, the restore a reload-ended precision mode still owes goes
+/// out on reconnect.
+#[test]
+fn a_switched_off_mouse_still_gets_the_restore_it_owes() {
+    let mut config = Config::default();
+    config.set_reapply_on_reconnect("a", false);
+    let orch = orchestrator_in_precision(config);
+    // The write is discarded: the restore stays owed until a write lands.
+    let (on, _) = orch
+        .shared
+        .pointer_speeds
+        .toggle_precision(Some("a"), PrecisionPress::Assigned)
+        .expect("an online mouse whose speed OpenLogi sets");
+    assert!(!on);
+
+    assert_eq!(reconnect_speed_writes(&orch), 1);
+}
+
+/// Switched off with neither a precision mode nor a restore owed, a saved
+/// speed is not written on reconnect.
+#[test]
+fn a_switched_off_mouse_with_neither_gets_no_pointer_speed_write() {
+    let mut config = Config::default();
+    config.set_pointer_speed("a", speed(0x0180));
+    config.set_reapply_on_reconnect("a", false);
+    let orch = orchestrator_with_mouse(config);
+
+    assert_eq!(reconnect_speed_writes(&orch), 0);
+}
+
+/// The same mouse with the switch on gets its saved speed back, so the
+/// switch is what keeps the write out.
+#[test]
+fn a_switched_on_mouse_with_a_saved_speed_gets_it_written() {
+    let mut config = Config::default();
+    config.set_pointer_speed("a", speed(0x0180));
+    let orch = orchestrator_with_mouse(config);
+
+    assert_eq!(reconnect_speed_writes(&orch), 1);
+}
+
+/// A switched-off DPI mouse whose precision write sets no DPI forgets the DPI
+/// it held, since the mouse is back at its onboard DPI.
+#[test]
+fn a_switched_off_dpi_mouse_in_precision_mode_forgets_the_dpi_it_held() {
+    let mut config = Config::default();
+    config.set_reapply_on_reconnect("a", false);
+    let orch = orchestrator_with_precision_on(config, dpi_mouse());
+    orch.shared
+        .dpi_cycle
+        .write()
+        .expect("the DPI cycle lock")
+        .reapplied("a", Dpi::new(1600));
+
+    reconnect_speed_writes(&orch);
+
+    assert_eq!(
+        orch.shared
+            .dpi_cycle
+            .read()
+            .expect("the DPI cycle lock")
+            .current("a"),
+        None
+    );
+}
+
+/// A switched-off DPI mouse whose owed restore carries a saved DPI records
+/// that DPI as the one it was set to.
+#[test]
+fn a_switched_off_dpi_mouse_restoring_its_dpi_records_it() {
+    let mut config = Config::default();
+    config.set_dpi("a", Dpi::new(800));
+    config.set_reapply_on_reconnect("a", false);
+    let orch = orchestrator_with_precision_on(config, dpi_mouse());
+    let (on, _) = orch
+        .shared
+        .pointer_speeds
+        .toggle_precision(Some("a"), PrecisionPress::Assigned)
+        .expect("an online mouse whose speed OpenLogi sets");
+    assert!(!on);
+
+    reconnect_speed_writes(&orch);
+
+    assert_eq!(
+        orch.shared
+            .dpi_cycle
+            .read()
+            .expect("the DPI cycle lock")
+            .current("a"),
+        Some(Dpi::new(800))
+    );
+}

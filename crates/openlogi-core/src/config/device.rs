@@ -361,6 +361,15 @@ pub struct DeviceConfig {
     /// combination). `None` means "never set", which is on, as in Options+.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_os_layout: Option<bool>,
+    /// Whether the agent pushes this device's saved volatile settings (wheel,
+    /// DPI, report rate, SmartShift, pointer speed, lighting, Fn lock, press
+    /// force, OS layout, disabled keys) on its own when the device arrives:
+    /// first sighting, reconnect, system wake. `Some(false)` turns that off.
+    /// Saved changes made while connected, and config reloads that change a
+    /// setting, are still written. `None` means "on", so the default leaves no
+    /// line in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reapply_on_reconnect: Option<bool>,
     /// Report rate (HID++ `0x8060` / `0x8061`), in hertz. The agent re-applies
     /// it when the device reconnects, like [`Self::dpi`], but only where the
     /// device lists it for the connection it is on — a wired-only rate is
@@ -517,6 +526,7 @@ impl Default for DeviceConfig {
             host_switch_targets: Vec::new(),
             fn_lock: None,
             keep_os_layout: None,
+            reapply_on_reconnect: None,
             report_rate: None,
             pointer_speed: None,
             force_sensing: None,
@@ -686,6 +696,8 @@ struct RawDeviceConfig {
     #[serde(default)]
     keep_os_layout: Option<bool>,
     #[serde(default)]
+    reapply_on_reconnect: Option<bool>,
+    #[serde(default)]
     report_rate: Option<ReportRate>,
     #[serde(default)]
     pointer_speed: Option<PointerSpeed>,
@@ -767,6 +779,7 @@ impl From<RawDeviceConfig> for DeviceConfig {
             host_switch_targets: raw.host_switch_targets,
             fn_lock: raw.fn_lock,
             keep_os_layout: raw.keep_os_layout,
+            reapply_on_reconnect: raw.reapply_on_reconnect,
             report_rate: raw.report_rate,
             pointer_speed: raw.pointer_speed,
             force_sensing: raw.force_sensing,

@@ -399,6 +399,62 @@ fn a_reconnect_clears_a_refusal_and_reads_the_device_again(cx: &mut gpui::TestAp
     );
 }
 
+/// A refused press-force write is never saved, and the slider shows the
+/// device's reading, which the reconnect asks again. So the refusal note is
+/// stale on every reconnect, the switch included: it is cleared even with
+/// "Reapply on reconnect" off.
+#[gpui::test]
+fn a_refusal_is_forgotten_on_reconnect_even_with_reapply_off(cx: &mut gpui::TestAppContext) {
+    let on_receiver = |online: bool| {
+        let mut inventory = mouse_inventory(true);
+        inventory.receiver = ReceiverInfo {
+            name: "Bolt Receiver".to_string(),
+            vendor_id: 0x046d,
+            product_id: 0xc548,
+            unique_id: Some("82839805".to_string()),
+        };
+        inventory.paired[0].slot = 1;
+        inventory.paired[0].online = online;
+        inventory
+    };
+    let refresh = |cx: &mut gpui::TestAppContext, inventory: DeviceInventory| {
+        with_state(cx, |state| {
+            let resolver = AssetResolver::new();
+            let _ = state.refresh_inventories(&[inventory], &[], &resolver, &[]);
+        });
+        cx.run_until_parked();
+    };
+    let mut config = Config::ephemeral();
+    config.set_reapply_on_reconnect(KNOWN_MOUSE_KEY, false);
+    let resolver = AssetResolver::new();
+    let (commands, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let state = AppState::new(Sources {
+        inventories: &[on_receiver(true)],
+        ..Sources::in_memory(config, &resolver, commands)
+    });
+    let key = state.current_record().expect("mouse").device_key();
+    install(state, cx);
+    answer_force_read(&mut receiver, PANEL);
+    cx.run_until_parked();
+    let write = release(cx, &mut receiver, 6000);
+    let _ = with_state(cx, |state| {
+        state.apply_force_sensing_written(&key, write, 6000, Err(WriteError::AgentUnavailable))
+    });
+    cx.run_until_parked();
+    answer_force_read(&mut receiver, PANEL);
+    cx.run_until_parked();
+    assert!(refused(cx));
+
+    refresh(cx, on_receiver(false));
+    refresh(cx, on_receiver(true));
+
+    assert!(
+        !refused(cx),
+        "the refused request no longer exists, so the note goes on reconnect"
+    );
+    assert_eq!(saved(cx), None, "nothing was saved by the refused write");
+}
+
 #[gpui::test]
 fn a_reset_writes_the_default_the_device_reported(cx: &mut gpui::TestAppContext) {
     let moved = ForceSensingInfo {

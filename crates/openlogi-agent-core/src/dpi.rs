@@ -57,6 +57,15 @@ impl DpiCycles {
         }
     }
 
+    /// `key`'s mouse reconnected and no DPI was written to it, so it holds
+    /// its onboard DPI. Both readings it had are stale; see
+    /// [`DpiCycleState::forget_dpi`].
+    pub(crate) fn reconnected_unwritten(&mut self, key: &str) {
+        if let Some(state) = self.by_key.get_mut(key) {
+            state.forget_dpi();
+        }
+    }
+
     /// [`Self::reapplied`] for every mouse at `route`: the settings app
     /// writes by route, not by key.
     pub(crate) fn reapplied_at(&mut self, route: &DeviceRoute, dpi: Dpi) {
@@ -131,6 +140,14 @@ pub struct DpiCycleState {
 }
 
 impl DpiCycleState {
+    /// Forgets the DPI this state holds: the value last set (`current`) and the
+    /// reading taken before a DPI shift (`before_shift`). Used when the mouse
+    /// came back without a DPI write, so it no longer matches either.
+    pub(crate) fn forget_dpi(&mut self) {
+        self.current = None;
+        self.before_shift = DpiBeforeShift::default();
+    }
+
     /// Advance to the next preset (wrapping last → first) and return the new
     /// DPI + the device target to write to. Returns `None` if `presets` is
     /// empty.
@@ -285,6 +302,18 @@ mod tests {
         assert_eq!((key, low), ("a", Dpi::new(800)));
         cycles.state_for(Some("a")).unwrap().step_up();
         assert_eq!(cycles.current("a"), Some(Dpi::new(1600)));
+    }
+
+    /// A reconnect that writes no DPI leaves the mouse at its onboard DPI, so
+    /// neither the last DPI set nor the reading before a shift may be kept.
+    #[test]
+    fn a_reconnect_without_a_dpi_write_forgets_both_readings() {
+        let mut cycles = cycles_with("a", 1);
+        cycles.reapplied("a", Dpi::new(1600));
+        cycles.by_key["a"].before_shift.set(Dpi::new(800));
+        cycles.reconnected_unwritten("a");
+        assert_eq!(cycles.current("a"), None);
+        assert_eq!(cycles.by_key["a"].before_shift.get(), None);
     }
 
     /// A mouse OpenLogi never set steps from the DPI it reads: at 1600 with

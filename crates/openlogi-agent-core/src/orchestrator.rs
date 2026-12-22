@@ -82,8 +82,9 @@ use devices::{
     config_keeps_os_layout, configured_dpi, configured_force_sensing, configured_report_rate,
     configured_wheel_mode, host_switch_links, is_hidpp_device, keeps_os_layout, main_wheel_divert,
     newly_kept_os_layouts, os_layout_appeared, pick_current, plan_disabled_keys_recovery,
-    plan_reapply, published_inventories, reconnect_follower_cookies, same_device_lifecycle,
-    saved_speed, settings_moved, stable_id, wheel_inverted,
+    plan_reapply, published_inventories, reconnect_follower_cookies, reconnect_writes_settings,
+    reconnect_writing, same_device_lifecycle, saved_speed, settings_moved, stable_id,
+    wheel_inverted, wheel_write_skipped,
 };
 
 /// The minimal per-device facts the agent needs: the config key (binding /
@@ -1616,15 +1617,16 @@ impl Orchestrator {
         if self.os_mouse_hook_available == available {
             return;
         }
+        let wanted_before = self.wanted_wheel_modes();
         self.os_mouse_hook_available = available;
         self.publish_capture_plans();
         let key = self.current_key();
         if available {
-            self.apply_native_wheel_modes();
+            self.apply_native_wheel_modes(&wanted_before);
             self.publish_scroll_inversion(key);
         } else {
             self.publish_scroll_inversion(key);
-            self.apply_native_wheel_modes();
+            self.apply_native_wheel_modes(&wanted_before);
         }
     }
 
@@ -1698,9 +1700,9 @@ impl Orchestrator {
         // reconnect shape re-applies the persisted values (#189): a first
         // sighting, a replug (new route), a wake from device sleep
         // (offline→online), or — via the forced budget — a system wake, a
-        // device's own `0x1d4b` reconnect broadcast, or a channel the
-        // enumerator replaced after retiring it, where none of those
-        // transitions are observable.
+        // device's own `0x1d4b` reconnect broadcast, a channel the enumerator
+        // replaced after retiring it, or a direct device reopening at a fresh
+        // OS node, where none of those transitions are observable.
         let forced = std::mem::take(&mut self.forced_reapply);
         let next_current = pick_current(&devices, self.config.selected_device());
         self.rearm_capture_routes(&devices, forced);
@@ -1734,23 +1736,32 @@ impl Orchestrator {
             confirm_reapply,
         );
         self.reapply_followup = next_followup;
+        // The targets whose reconnect writes the switch lets through. The rest
+        // still take the bookkeeping in `reapply_volatile_settings`, but write
+        // nothing, so nothing downstream may count them as written.
+        let writing = reconnect_writing(&self.config, &devices, &targets);
         // A keyboard switched to another platform on the device (a platform
         // key combination) is put back, as Logi Options+ does on its
         // platform-change report. So is one whose `0x4531` support shows up
-        // only after it came online. A reapply below already covers both.
+        // only after it came online. Devices in `writing` get this from
+        // `reapply_volatile_settings`; the rest get only `keep_os_layout`.
         let mut layout_checks = settings_moved(&self.devices, &devices);
-        layout_checks.extend(os_layout_appeared(&self.devices, &devices));
+        layout_checks.extend(reconnect_writing(
+            &self.config,
+            &devices,
+            &os_layout_appeared(&self.devices, &devices),
+        ));
         layout_checks.sort_unstable();
         layout_checks.dedup();
         for idx in layout_checks {
-            if !targets.contains(&idx) {
+            if !writing.contains(&idx) {
                 self.keep_os_layout(&devices[idx]);
             }
         }
         for &idx in &targets {
             self.reapply_volatile_settings(&devices[idx], &devices);
         }
-        self.drive_disabled_keys_recovery(&devices, &targets, &disabled_keys_targets);
+        self.drive_disabled_keys_recovery(&devices, &writing, &disabled_keys_targets);
         let changed = next_current != self.current
             || devices.len() != self.devices.len()
             || devices.iter().zip(&self.devices).any(|(a, b)| {
@@ -1931,8 +1942,9 @@ impl Orchestrator {
     /// Force a volatile-settings re-apply on the next inventory refresh
     /// because a device reconnected unobserved: it broadcast its own
     /// reconnection (`0x1d4b`), the firmware explicitly asking to be
-    /// reconfigured, or the enumerator replaced its dead channel while still
-    /// replaying it as online. As after a system wake, the snapshot that
+    /// reconfigured, the enumerator replaced its dead channel while still
+    /// replaying it as online, or a direct device reappeared at a fresh OS
+    /// node after an earlier pass. As after a system wake, the snapshot that
     /// follows can look identical to the last one (a nap or a link drop short
     /// enough that no reconciliation ever observed the device offline), so
     /// the offline→online trigger cannot be relied on.
@@ -1962,6 +1974,36 @@ impl Orchestrator {
             return;
         };
         let key = &dev.config_key;
+        // "Reapply on reconnect" off: arriving pushes no saved setting. The
+        // agent's own runtime state still goes out: a precision speed it is
+        // holding, or a restore it still owes. A DPI that write carries is
+        // recorded as the normal path records one; a mouse that got none is
+        // back at its onboard DPI, so the DPI last set is forgotten. The
+        // follower cookies still move.
+        if !reconnect_writes_settings(&self.config, dev) {
+            let owed = saved_speed(&self.config, dev)
+                .and_then(|saved| self.shared.pointer_speeds.owed_write(key, &route, saved));
+            if let Ok(mut cycles) = self.shared.dpi_cycle.write() {
+                match owed.as_ref().and_then(SpeedWrite::dpi) {
+                    Some(dpi) => {
+                        cycles.reconnected(key);
+                        cycles.reapplied(key, dpi);
+                    }
+                    None => cycles.reconnected_unwritten(key),
+                }
+            }
+            if let Some(write) = owed {
+                self.write_pointer_speed(write);
+            }
+            let writes = reconnect_follower_cookies(
+                &self.config,
+                devices,
+                dev,
+                &mut self.follower_cookies(),
+            );
+            self.write_follower_cookies(writes);
+            return;
+        }
         let route_key = stable_id(dev).route_key();
         let device = self.config.devices.get(key.as_str());
         let saved = saved_speed(&self.config, dev);
@@ -2150,12 +2192,23 @@ impl Orchestrator {
     /// `0x2121` layer when the wheel already holds the desired state, so calling
     /// it on every reload costs at most one wheel-mode read per device — and
     /// still recovers a device whose earlier write timed out while it was waking.
-    fn apply_native_wheel_modes(&self) {
+    ///
+    /// `before` is [`Self::wanted_wheel_modes`] taken before the change this
+    /// push follows. A device with the reconnect switch off is written only
+    /// when the mode wanted for it changed since then.
+    fn apply_native_wheel_modes(
+        &self,
+        before: &HashMap<String, Option<crate::hardware::WheelModeChange>>,
+    ) {
         for dev in self.devices.iter().filter(|dev| dev.online) {
             let Some(route) = dev.route.clone() else {
                 continue;
             };
-            let Some(change) = self.wheel_mode_change(dev) else {
+            let wanted = self.wheel_mode_change(dev);
+            if wheel_write_skipped(&self.config, dev, before.get(&dev.config_key), wanted) {
+                continue;
+            }
+            let Some(change) = wanted else {
                 debug!("no configured wheel mode fields — write skipped");
                 continue;
             };
@@ -2179,6 +2232,17 @@ impl Orchestrator {
             self.os_mouse_hook_available,
             self.current_key(),
         )
+    }
+
+    /// [`Self::wheel_mode_change`] of every online device, by config key. Taken
+    /// before a config or hook-state change, so the push that follows writes
+    /// a switched-off device only where its wanted mode moved.
+    fn wanted_wheel_modes(&self) -> HashMap<String, Option<crate::hardware::WheelModeChange>> {
+        self.devices
+            .iter()
+            .filter(|dev| dev.online)
+            .map(|dev| (dev.config_key.clone(), self.wheel_mode_change(dev)))
+            .collect()
     }
 
     /// The latest inventory snapshot (for the IPC `inventory()` poll). Empty
@@ -2415,6 +2479,7 @@ impl Orchestrator {
 
     fn replace_config_from(&mut self, config: Config, source: ConfigSource<'_>) -> Vec<LightWrite> {
         let previous_lights = self.effective_online_lights();
+        let wanted_before = self.wanted_wheel_modes();
         let previous = std::mem::replace(&mut self.config, config);
         self.forget_saved_light_changes(&previous, source);
         // Parameter-only edits must not erase a transient manual choice while
@@ -2440,7 +2505,7 @@ impl Orchestrator {
             .retain(|key, _| retained_overrides.contains(key));
         self.current = pick_current(&self.devices, self.config.selected_device());
         self.rebuild();
-        self.apply_native_wheel_modes();
+        self.apply_native_wheel_modes(&wanted_before);
         self.apply_changed_fn_locks(&previous);
         self.apply_changed_force_sensing(&previous);
         for dev in &self.devices {

@@ -395,6 +395,33 @@ impl Config {
             .keep_os_layout = Some(keep);
     }
 
+    /// Whether the agent pushes `device_key`'s saved volatile settings when
+    /// the device arrives. On unless the user turned it off.
+    #[must_use]
+    pub fn reapply_on_reconnect(&self, device_key: &str) -> bool {
+        self.devices
+            .get(device_key)
+            .and_then(|d| d.reapply_on_reconnect)
+            .unwrap_or(true)
+    }
+
+    /// Record whether the agent pushes `device_key`'s saved volatile settings
+    /// when the device arrives. On is stored as no value, so the file keeps no
+    /// line for the default, and a device with no entry gets none for "on".
+    pub fn set_reapply_on_reconnect(&mut self, device_key: &str, reapply: bool) {
+        let value = (!reapply).then_some(false);
+        match self.devices.get_mut(device_key) {
+            Some(device) => device.reapply_on_reconnect = value,
+            None if value.is_some() => {
+                self.devices
+                    .entry(device_key.to_string())
+                    .or_default()
+                    .reapply_on_reconnect = value;
+            }
+            None => {}
+        }
+    }
+
     /// The stored onboard memory of `device_key`.
     #[must_use]
     pub fn onboard_memory(&self, device_key: &str) -> Option<OnboardMemory> {

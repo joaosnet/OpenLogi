@@ -9,6 +9,7 @@ use openlogi_core::config::{
     AppIcon, AppSettings, Appearance, AssetSourcePreference, DeviceViewMode, MomentumScrolling,
     MouseProfileTarget, ThumbwheelSensitivity, UiScale, VerticalScrollSensitivity,
 };
+use openlogi_core::hid::DeviceRoute;
 use openlogi_core::update_feed::UpdateChannel;
 
 impl AppState {
@@ -186,6 +187,28 @@ impl AppState {
         self.config.device_enabled(key)
     }
 
+    /// The "Reapply on reconnect" switch of the active device: `None` when the
+    /// device has none, else whether the agent pushes its saved settings when
+    /// it connects again. Only a persistent HID++ device has the switch; a
+    /// camera, a standalone raw-HID light and an offline placeholder do not.
+    #[must_use]
+    pub fn current_reapply_on_reconnect(&self) -> Option<bool> {
+        let record = self.current_record()?;
+        let key = record.persistent_config_key()?;
+        let route = record.route.as_ref()?;
+        (!matches!(route, DeviceRoute::RawHid { .. }))
+            .then(|| self.config.reapply_on_reconnect(key))
+    }
+
+    /// Whether the agent writes `key`'s saved settings again when the device
+    /// connects, as its "Reapply on reconnect" switch says. The one owner of
+    /// that question: the pointer-speed refusal clears on reconnect through it,
+    /// and so does the note that tells the user about it.
+    #[must_use]
+    pub(crate) fn reconnect_rewrites_settings(&self, key: &DeviceKey) -> bool {
+        self.config.reapply_on_reconnect(key.as_str())
+    }
+
     /// Set the user-facing name of one gallery device. Whitespace-only names
     /// clear the alias and restore the hardware model name. `record_key` is
     /// distinct per live serial-less camera even though their hardware settings
@@ -223,6 +246,21 @@ impl AppState {
         self.config
             .edit(|config| config.set_device_enabled(key, enabled));
         self.persist_and_reload("device enabled");
+        events
+    }
+
+    /// Set whether the agent pushes `key`'s saved settings when the device
+    /// connects again, and persist it. A failed save restores the stored value,
+    /// so the switch never shows a value the file does not hold.
+    pub fn commit_reapply_on_reconnect(&mut self, key: &DeviceKey, reapply: bool) -> StateEvents {
+        let events = StateEvent::DeviceConfigChanged(key.clone()).into();
+        let key = key.as_str();
+        if self.config.reapply_on_reconnect(key) == reapply {
+            return events;
+        }
+        self.config
+            .edit(|config| config.set_reapply_on_reconnect(key, reapply));
+        self.persist_and_reload("reapply on reconnect");
         events
     }
 

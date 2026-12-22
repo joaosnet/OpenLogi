@@ -13,8 +13,10 @@
 //! mode on that mouse. A refusal sends the query back to the mouse and marks
 //! the mouse refused, because the slider keeps showing the saved setting. The
 //! mark stands until the next write lands, a reading matches the setting, or
-//! the mouse reconnects: the agent then writes the saved setting again, and
-//! the reading is asked again.
+//! the mouse reconnects with "Reapply on reconnect" on: the agent then writes
+//! the saved setting again. With the switch off nothing is written on
+//! reconnect, so the mark stands through it. The reading is asked again either
+//! way.
 
 use openlogi_core::hid::{PointerSpeed, WriteError};
 use tracing::{debug, warn};
@@ -63,8 +65,9 @@ impl AppState {
 
     /// Whether the active mouse refused its last pointer-speed write and does
     /// not read the saved speed yet. The slider then shows a speed the mouse
-    /// does not move at. The agent writes the saved speed again when the
-    /// mouse reconnects.
+    /// does not move at. The mark clears when the mouse reconnects only while
+    /// "Reapply on reconnect" is on, because the agent then writes the saved
+    /// speed again on connect.
     #[must_use]
     pub fn current_pointer_speed_refused(&self) -> bool {
         let Some(record) = self.current_record() else {
@@ -160,11 +163,25 @@ impl AppState {
         StateEvent::PointerSpeedChanged(key.clone()).into()
     }
 
-    /// `key`'s mouse came back online. The agent writes the saved speed
-    /// again when a mouse connects, so a refused write no longer stands, and
-    /// the mouse is read again so the slider follows it.
+    /// Whether the active mouse's agent writes its saved speed again when the
+    /// mouse reconnects, so a refusal clears then. `false` while "Reapply on
+    /// reconnect" is off, when the refusal is kept, and when no mouse is
+    /// selected.
+    #[must_use]
+    pub fn current_pointer_speed_reapplies_on_reconnect(&self) -> bool {
+        self.current_record()
+            .is_some_and(|record| self.reconnect_rewrites_settings(&record.device_key()))
+    }
+
+    /// `key`'s mouse came back online. When the agent writes the saved speed
+    /// again on connect ("Reapply on reconnect" on), a refused write no
+    /// longer stands. With the switch off the mouse keeps whatever it holds,
+    /// so the refusal stands until the reading settles it. The mouse is read
+    /// again either way so the slider follows it.
     pub(super) fn pointer_speed_reconnected(&mut self, key: &DeviceKey) {
-        self.pointer.refused_pointer_speeds.remove(key);
+        if self.reconnect_rewrites_settings(key) {
+            self.pointer.refused_pointer_speeds.remove(key);
+        }
         self.pointer.reads.refresh_pointer_speed(key);
     }
 
