@@ -312,6 +312,30 @@ fn a_camera_card_names_the_cameras_and_a_failed_switch_names_nothing() {
 }
 
 #[test]
+fn a_camera_in_use_names_the_program_and_the_camera() {
+    let _locale = crate::tests::LOCALE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let in_use = |program: Option<&str>| NoticeKind::CameraInUse {
+        program: program.map(str::to_owned),
+        camera: "Webcam".to_owned(),
+    };
+    assert_eq!(
+        notice_text(&in_use(Some("Zoom"))),
+        NoticeText {
+            title: "Camera in use".into(),
+            device: "Zoom · Webcam".into(),
+            charge: None,
+        }
+    );
+    assert_eq!(
+        notice_text(&in_use(None)).device.as_ref(),
+        "Unknown program · Webcam"
+    );
+    assert_eq!(notice_icon(&in_use(None)), (CAMERA_ON_ICON, DETAIL));
+}
+
+#[test]
 fn a_combined_card_names_the_microphones_then_the_cameras() {
     let _locale = crate::tests::LOCALE_LOCK
         .lock()

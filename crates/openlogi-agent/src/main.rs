@@ -25,6 +25,8 @@ mod camera_feed;
 mod camera_owner;
 #[cfg(target_os = "windows")]
 mod camera_permission;
+#[cfg(target_os = "windows")]
+mod camera_use_watch;
 mod elevation;
 #[cfg(target_os = "macos")]
 mod input_monitoring;

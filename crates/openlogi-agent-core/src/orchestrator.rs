@@ -43,6 +43,7 @@ use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
 use crate::action_ring::ActionRingSessionSpec;
+use crate::camera_use::CameraUseLog;
 use crate::cameras::{CameraSwitch, NoCameras, Patience};
 use crate::capture_plan::{
     CapturePublication, PlanDevice, SharedCapturePlans, buttons_unlike_focus,
@@ -785,6 +786,9 @@ pub struct Orchestrator {
     /// The virtual camera feed: nothing until the agent installs the real one
     /// with [`Self::set_virtual_camera`].
     virtual_camera: Arc<VirtualCameraFeed>,
+    /// Who used a camera: kept for this run only until the agent installs the
+    /// real log with [`Self::set_camera_use`].
+    camera_use: Arc<CameraUseLog>,
 }
 
 /// The virtual camera feed an orchestrator starts with: no camera, no viewers
@@ -1025,6 +1029,7 @@ impl Orchestrator {
             microphones: idle_microphones(&observable),
             cameras: idle_cameras(&observable),
             virtual_camera: idle_virtual_camera(),
+            camera_use: Arc::new(CameraUseLog::new(None, Arc::clone(&observable))),
             observable,
             low_battery: LowBatteryWatch::default(),
             layout_switcher: Arc::new(NoLayoutSwitcher),
@@ -1094,6 +1099,21 @@ impl Orchestrator {
         Arc::clone(&self.virtual_camera)
     }
 
+    /// Install the camera use log that keeps its list between runs.
+    pub fn set_camera_use(&mut self, log: Arc<CameraUseLog>) {
+        log.configure(
+            self.config.app_settings.privacy.clone(),
+            self.config.app_settings.language.clone(),
+        );
+        self.camera_use = log;
+    }
+
+    /// The camera use log, shared so reports reach it off the orchestrator lock.
+    #[must_use]
+    pub fn camera_use(&self) -> Arc<CameraUseLog> {
+        Arc::clone(&self.camera_use)
+    }
+
     /// The observable state, shared so a blocking action posts its notice off the
     /// orchestrator lock.
     #[must_use]
@@ -1101,8 +1121,8 @@ impl Orchestrator {
         Arc::clone(&self.observable)
     }
 
-    /// Hand the microphone and camera services the current privacy settings and
-    /// language.
+    /// Hand the microphone and camera services, and the camera use log, the
+    /// current privacy settings and language.
     fn configure_microphones(&self) {
         self.cameras.configure(
             self.config.app_settings.privacy.clone(),
@@ -1114,6 +1134,10 @@ impl Orchestrator {
         );
         self.virtual_camera
             .configure(self.config.app_settings.privacy.virtual_camera.clone());
+        self.camera_use.configure(
+            self.config.app_settings.privacy.clone(),
+            self.config.app_settings.language.clone(),
+        );
     }
 
     /// A cheap clone of the shared `Arc`s to hand to the watchers and hook.

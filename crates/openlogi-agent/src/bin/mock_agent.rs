@@ -74,11 +74,11 @@ use openlogi_hid::{
 use openlogi_ipc::transport;
 use openlogi_ipc::{
     ActionRingCommandError, ActionRingInvocation, Agent, AgentSnapshot, AgentStatus,
-    BacklightObservation, ClientKind, ConfigReloadError, FlowIdentity, FlowPairTarget,
-    FlowPairingCommandError, ForegroundApps, FoundDevice, Generation, Identity, InventoryHealth,
-    LockKeyChange, LockKeyObservation, MonitorEvent, NoticeKind, NoticeObservation, OBSERVE_HOLD,
-    Observation, PROTOCOL_VERSION, PairingCommandError, PairingFailure, PairingPhase,
-    PairingUpdate, RingObservation, SavedConfig, SavedConfigVerdict,
+    BacklightObservation, CameraUse, CameraUseEnd, ClientKind, ConfigReloadError, FlowIdentity,
+    FlowPairTarget, FlowPairingCommandError, ForegroundApps, FoundDevice, Generation, Identity,
+    InventoryHealth, LockKeyChange, LockKeyObservation, MonitorEvent, NoticeKind,
+    NoticeObservation, OBSERVE_HOLD, Observation, PROTOCOL_VERSION, PairingCommandError,
+    PairingFailure, PairingPhase, PairingUpdate, RingObservation, SavedConfig, SavedConfigVerdict,
 };
 use succession::Compat;
 use tarpc::context::Context;
@@ -96,6 +96,26 @@ mod profile;
 
 use control::Fault;
 use profile::{built_in_profile, parse_profile, unsupported_settings, validate_light_command};
+
+/// One camera use of each kind, so the privacy page can be seen without a camera.
+fn sample_camera_uses() -> Vec<CameraUse> {
+    let sample = |program: Option<&str>, started, ended| CameraUse {
+        program: program.map(str::to_owned),
+        camera: "Integrated Camera".to_owned(),
+        started,
+        ended,
+    };
+    vec![
+        sample(Some("Zoom"), 1_766_400_000, CameraUseEnd::InUse),
+        sample(
+            Some("chrome"),
+            1_766_390_000,
+            CameraUseEnd::At(1_766_390_600),
+        ),
+        sample(None, 1_766_300_000, CameraUseEnd::At(1_766_300_001)),
+        sample(Some("Teams"), 1_766_200_000, CameraUseEnd::Unknown),
+    ]
+}
 
 /// Unique ID of the scripted Bolt receiver; Bolt routes are matched against it.
 const RECEIVER_UID: &str = "OL-BOLT-UID-0001";
@@ -1598,6 +1618,17 @@ impl Agent for MockAgent {
     }
 
     async fn restart_unelevated(self, _: Context) {}
+
+    async fn camera_uses(self, _: Context) -> Vec<CameraUse> {
+        sample_camera_uses()
+    }
+
+    async fn clear_camera_uses(self, _: Context) -> Vec<CameraUse> {
+        sample_camera_uses()
+            .into_iter()
+            .filter(|camera_use| camera_use.ended == CameraUseEnd::InUse)
+            .collect()
+    }
 
     async fn action_ring_unhover(
         self,

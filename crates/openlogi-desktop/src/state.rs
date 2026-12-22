@@ -83,6 +83,8 @@ mod backlight;
 mod bindings;
 pub use bindings::BindingLayer;
 mod camera;
+#[cfg(target_os = "windows")]
+mod camera_uses;
 mod config;
 mod device_key;
 mod device_session;
@@ -240,6 +242,9 @@ pub struct AppState {
     /// the seams the reads and the elevated permission change go through.
     #[cfg(target_os = "windows")]
     camera_catalog: system_cameras::CameraCatalog,
+    /// The camera uses the agent sent last, for the Privacy page.
+    #[cfg(target_os = "windows")]
+    camera_uses: Vec<openlogi_ipc::CameraUse>,
     /// Sender to the IPC client thread. The agent owns the hook and device I/O.
     ipc_commands: mpsc::UnboundedSender<crate::services::ipc::Command>,
     /// Camera-consent poll started by an in-app macOS prompt. The app-state
@@ -356,6 +361,8 @@ impl AppState {
             microphones: Vec::new(),
             #[cfg(target_os = "windows")]
             camera_catalog: system_cameras::CameraCatalog::default(),
+            #[cfg(target_os = "windows")]
+            camera_uses: Vec::new(),
             disable_keys_reads: DisableKeysReads::default(),
             next_disable_keys_request_id: 0,
             ipc_commands,

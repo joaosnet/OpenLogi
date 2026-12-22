@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::{DateTime, Local, TimeZone};
 use gpui::{
     Anchor, App, Context, InteractiveElement as _, ObjectFit, ParentElement, PathPromptOptions,
     SharedString, Styled as _, StyledImage as _, Window,
@@ -19,6 +20,7 @@ use openlogi_core::config::{
     PlaceholderFallback, PrivacySettings, VirtualCameraSettings,
 };
 use openlogi_hook::{CameraPermission, CameraSourceState};
+use openlogi_ipc::{CameraUse, CameraUseEnd};
 
 use super::AppState;
 use crate::state::{
@@ -51,6 +53,8 @@ struct PrivacyView {
     source: CameraSourceState,
     /// Whether the chosen placeholder image is on disk, as the last check found it.
     image_file: Option<ImageFile>,
+    /// The camera uses the agent recorded, newest first.
+    camera_uses: Vec<CameraUse>,
 }
 
 impl PrivacyView {
@@ -64,6 +68,7 @@ impl PrivacyView {
                 camera_access: CameraPermission::default(),
                 source: CameraSourceState::NotInstalled,
                 image_file: None,
+                camera_uses: Vec::new(),
             },
             |state| {
                 let privacy = state.app_settings().privacy.clone();
@@ -77,6 +82,7 @@ impl PrivacyView {
                     camera_access: state.camera_access().clone(),
                     source: state.camera_source(),
                     image_file: state.placeholder_image_file(),
+                    camera_uses: state.camera_uses().to_vec(),
                     privacy,
                 }
             },
@@ -131,6 +137,7 @@ pub(super) fn privacy_page(cx: &App) -> SettingPage {
         .group(microphones)
         .group(cameras)
         .group(virtual_camera)
+        .group(camera_use_group(&view.camera_uses))
         .group(behavior)
 }
 
@@ -453,6 +460,106 @@ where
         }),
     )
     .description(description)
+}
+
+/// The "Camera use" group: the switch, and below it the recorded uses. They stay
+/// listed while the switch is off, so they can still be read and cleared.
+fn camera_use_group(uses: &[CameraUse]) -> SettingGroup {
+    let mut group = SettingGroup::new()
+        .title(tr!("privacy.camera_use"))
+        .item(switch_item(
+            tr!("privacy.camera_use_watch"),
+            tr!("privacy.camera_use_watch_description"),
+            "privacy-camera-use-switch",
+            |privacy| privacy.camera_use,
+            AppState::commit_privacy_camera_use,
+        ))
+        .item(camera_use_list_item(uses));
+    for (index, camera_use) in uses.iter().enumerate() {
+        group = group.item(camera_use_item(index, camera_use));
+    }
+    group
+}
+
+/// The heading row of the recorded uses, with the button that clears them. The button
+/// works only when a use ended, because a use that goes on stays listed.
+fn camera_use_list_item(uses: &[CameraUse]) -> SettingItem {
+    let nothing_to_clear = uses
+        .iter()
+        .all(|camera_use| camera_use.ended == CameraUseEnd::InUse);
+    let item = SettingItem::new(
+        tr!("privacy.camera_use_list"),
+        SettingField::render(move |_, _, _| {
+            gpui::div()
+                .debug_selector(|| "privacy-camera-use-clear".into())
+                .child(
+                    control_button("privacy-camera-use-clear-button")
+                        .label(tr!("privacy.camera_use_clear"))
+                        .disabled(nothing_to_clear)
+                        .on_click(|_, _, cx| AppState::apply(cx, AppState::clear_camera_uses)),
+                )
+        }),
+    );
+    if uses.is_empty() {
+        item.description(tr!("privacy.camera_use_empty"))
+    } else {
+        item
+    }
+}
+
+/// One recorded use: the program, then the camera and when it was used.
+fn camera_use_item(index: usize, camera_use: &CameraUse) -> SettingItem {
+    let program = camera_use
+        .program
+        .clone()
+        .map_or_else(|| tr!("privacy.camera_use_unknown"), SharedString::from);
+    SettingItem::new(
+        program,
+        SettingField::render(move |_, _, _| {
+            gpui::div().debug_selector(move || format!("privacy-camera-use-{index}"))
+        }),
+    )
+    .description(camera_use_description(camera_use, &Local))
+}
+
+/// The camera and the time of a use, in the time zone `zone`.
+fn camera_use_description<Z: TimeZone>(camera_use: &CameraUse, zone: &Z) -> SharedString
+where
+    Z::Offset: std::fmt::Display,
+{
+    let camera = &camera_use.camera;
+    let start = date_text(camera_use.started, zone);
+    match camera_use.ended {
+        CameraUseEnd::InUse => tr!("privacy.camera_use_now", camera = camera, start = start),
+        CameraUseEnd::At(end) => tr!(
+            "privacy.camera_use_ended",
+            camera = camera,
+            start = start,
+            end = date_text(end, zone)
+        ),
+        CameraUseEnd::Unknown => {
+            tr!("privacy.camera_use_no_end", camera = camera, start = start)
+        }
+    }
+}
+
+/// Unix seconds as a date and time in the language's order. A number too large to be
+/// a date shows as it is.
+fn date_text<Z: TimeZone>(seconds: u64, zone: &Z) -> String
+where
+    Z::Offset: std::fmt::Display,
+{
+    i64::try_from(seconds)
+        .ok()
+        .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
+        .map_or_else(
+            || seconds.to_string(),
+            |date| {
+                date.with_timezone(zone)
+                    .format(&tr!("privacy.camera_use_date_format"))
+                    .to_string()
+            },
+        )
 }
 
 /// The "When the camera is off" group: the virtual camera switch, and below it,
@@ -890,9 +997,12 @@ mod tests {
         CameraConnection, CameraPermission, CameraPower, CameraSourceState, ElevatedRun,
         Microphone, MicrophoneConnection, MuteState, SystemCamera, camera_key,
     };
+    use openlogi_ipc::{CameraUse, CameraUseEnd};
 
     use super::super::{SettingsPage, SettingsView};
-    use super::{is_supported_image, shows_image, virtual_camera_description};
+    use super::{
+        camera_use_description, is_supported_image, shows_image, virtual_camera_description,
+    };
     use crate::services::assets::AssetResolver;
     use crate::services::i18n::LOCALE_LOCK;
     use crate::state::tests::system_cameras::FakeRunner;
@@ -1030,6 +1140,77 @@ mod tests {
         visual.simulate_resize(size(px(920.), px(1600.)));
         visual.update(|window, cx| window.draw(cx).clear(cx));
         visual
+    }
+
+    fn camera_use(program: Option<&str>, ended: CameraUseEnd) -> CameraUse {
+        CameraUse {
+            program: program.map(str::to_owned),
+            camera: "Webcam".to_owned(),
+            started: 1_766_400_000,
+            ended,
+        }
+    }
+
+    /// Each recorded use gets a row, the switch turns the setting on, and clearing
+    /// asks the agent instead of emptying the list by itself.
+    #[gpui::test]
+    fn the_camera_uses_are_listed_and_cleared_through_the_agent(cx: &mut TestAppContext) {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        let mut visual = open_privacy(
+            cx,
+            Vec::new(),
+            CameraPermission::default(),
+            CameraTargets::default(),
+        );
+        assert!(visual.debug_bounds("privacy-camera-use-0").is_none());
+        let uses = vec![
+            camera_use(Some("Zoom"), CameraUseEnd::InUse),
+            camera_use(None, CameraUseEnd::At(1_766_400_060)),
+        ];
+        visual.update(|window, cx| {
+            AppState::apply(cx, |state| state.set_camera_uses(uses.clone()));
+            window.draw(cx).clear(cx);
+        });
+        assert!(visual.debug_bounds("privacy-camera-use-0").is_some());
+        assert!(visual.debug_bounds("privacy-camera-use-1").is_some());
+
+        for selector in ["privacy-camera-use-switch", "privacy-camera-use-clear"] {
+            let bounds = visual.debug_bounds(selector).expect("the control is drawn");
+            visual.simulate_click(bounds.center(), Modifiers::default());
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        visual.update(|_, cx| {
+            let state = AppState::try_read(cx).expect("the state is installed");
+            assert!(state.app_settings().privacy.camera_use);
+            assert_eq!(state.camera_uses(), uses.as_slice());
+        });
+    }
+
+    /// Every language's sentence and date pattern works, for each way a use can end.
+    #[test]
+    fn a_camera_use_says_the_camera_and_the_time_in_every_language() {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        for locale in rust_i18n::available_locales!() {
+            rust_i18n::set_locale(&locale);
+            for ended in [
+                CameraUseEnd::InUse,
+                CameraUseEnd::At(1_766_400_060),
+                CameraUseEnd::Unknown,
+            ] {
+                let text = camera_use_description(&camera_use(None, ended), &chrono::Utc);
+                assert!(text.contains("Webcam"), "{locale}: {text}");
+                assert!(text.contains("2025"), "{locale}: {text}");
+                assert!(!text.contains('%'), "{locale}: {text}");
+            }
+        }
+        rust_i18n::set_locale("en");
+        assert_eq!(
+            camera_use_description(
+                &camera_use(None, CameraUseEnd::At(1_766_400_060)),
+                &chrono::Utc
+            ),
+            "Webcam, 2025-12-22 10:40 to 2025-12-22 10:41"
+        );
     }
 
     /// Without the camera permission, a connected camera has no allow button and

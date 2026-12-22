@@ -91,7 +91,10 @@ windows = { version = "0.61", features = [
     "Win32_System_IO",
     "Win32_System_Variant",
     "Win32_System_Ole",
+    "Win32_System_Threading",
 ] }
+# The `#[implement]` macro names `windows_core` by path.
+windows-core = "0.61"
 
 # `zune-jpeg` decodes MJPEG straight to BGRA — gpui's texture order, so the
 # preview needs no swap — and already ships in the tree via `image`.

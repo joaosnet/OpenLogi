@@ -23,6 +23,8 @@ use openlogi_core::hid::{
     EasySwitchHosts, FnLockState, ForceSensingInfo, LightCommand, OnboardState, PointerSpeed,
     ReceiverSelector, ReportRate, ReportRateInfo, SidetoneLevel, SmartShiftStatus, WriteError,
 };
+#[cfg(target_os = "windows")]
+use openlogi_ipc::CameraUse;
 use openlogi_ipc::{
     AgentClient, ChosenLight, ConfigReloadError, FlowPairTarget, FlowPairingCommandError,
     PairingCommandError, PairingFailure, SavedConfig, SavedConfigVerdict,
@@ -1172,6 +1174,51 @@ impl Request for RestartUnelevated {
     fn deliver(self, _: Result<Self::Answer, Unavailable>, _: &UpdateSender) {}
 }
 
+/// Read the camera uses the agent recorded, answered as
+/// [`GuiUpdate::CameraUses`].
+#[cfg(target_os = "windows")]
+pub struct ReadCameraUses;
+
+#[cfg(target_os = "windows")]
+impl Request for ReadCameraUses {
+    type Answer = Vec<CameraUse>;
+
+    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
+        client.camera_uses(context::current()).await
+    }
+
+    fn deliver(self, outcome: Result<Self::Answer, Unavailable>, updates: &UpdateSender) {
+        report_camera_uses(updates, outcome);
+    }
+}
+
+/// Clear the camera uses that ended, answered as [`GuiUpdate::CameraUses`] with the
+/// ones that are left.
+#[cfg(target_os = "windows")]
+pub struct ClearCameraUses;
+
+#[cfg(target_os = "windows")]
+impl Request for ClearCameraUses {
+    type Answer = Vec<CameraUse>;
+
+    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
+        client.clear_camera_uses(context::current()).await
+    }
+
+    fn deliver(self, outcome: Result<Self::Answer, Unavailable>, updates: &UpdateSender) {
+        report_camera_uses(updates, outcome);
+    }
+}
+
+/// Hand the camera uses to the runtime. Without an agent the last list stays: the
+/// next read replaces it.
+#[cfg(target_os = "windows")]
+fn report_camera_uses(updates: &UpdateSender, outcome: Result<Vec<CameraUse>, Unavailable>) {
+    if let Ok(uses) = outcome {
+        let _ = updates.send(GuiUpdate::CameraUses(uses));
+    }
+}
+
 /// Remove one pairing from its receiver, answered as
 /// [`GuiUpdate::DeviceUnpaired`] so local state changes only once the
 /// receiver has let the pairing go.
@@ -1313,6 +1360,10 @@ commands! {
     CancelFlowPairing,
     StopFlowPairing,
     RestartUnelevated,
+    #[cfg(target_os = "windows")]
+    ReadCameraUses,
+    #[cfg(target_os = "windows")]
+    ClearCameraUses,
     #[cfg(all(target_os = "macos", debug_assertions))]
     PollEventMonitor,
 }

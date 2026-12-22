@@ -56,13 +56,13 @@ use openlogi_core::hid::{
 };
 use openlogi_ipc::{
     ActionRingCommandError, ActionRingInvocation, ActionRingPresentation, AgentRequest,
-    AgentResponse, AgentSnapshot, AgentStatus, BacklightObservation, ChosenLight, ClientKind,
-    ConfigReloadError, FlowIdentity, FlowLinkState, FlowPairTarget, FlowPairingCommandError,
-    FlowPairingFailure, FlowPairingPeer, FlowPairingPhase, FlowPeerStatus, FlowPlatform,
-    FlowStatus, ForegroundApps, FoundDevice, Identity, InventoryHealth, LockKeyChange,
-    LockKeyObservation, MonitorEvent, Notice, NoticeKind, NoticeObservation, Observation,
-    ObservedLight, PROTOCOL_VERSION, PairingCommandError, PairingFailure, PairingPhase,
-    PairingUpdate, RingObservation, SavedConfig, SavedConfigVerdict, SecureInput,
+    AgentResponse, AgentSnapshot, AgentStatus, BacklightObservation, CameraUse, CameraUseEnd,
+    ChosenLight, ClientKind, ConfigReloadError, FlowIdentity, FlowLinkState, FlowPairTarget,
+    FlowPairingCommandError, FlowPairingFailure, FlowPairingPeer, FlowPairingPhase, FlowPeerStatus,
+    FlowPlatform, FlowStatus, ForegroundApps, FoundDevice, Identity, InventoryHealth,
+    LockKeyChange, LockKeyObservation, MonitorEvent, Notice, NoticeKind, NoticeObservation,
+    Observation, ObservedLight, PROTOCOL_VERSION, PairingCommandError, PairingFailure,
+    PairingPhase, PairingUpdate, RingObservation, SavedConfig, SavedConfigVerdict, SecureInput,
     VirtualKeyboardStatus,
 };
 use succession::{Compat, Run};
@@ -554,6 +554,55 @@ fn camera_notices() {
             language: None,
         },
         "0a010a0801034d6963010343616d00",
+    );
+    assert_wire(
+        &NoticeObservation {
+            generation: 11,
+            notices: vec![Notice {
+                id: 11,
+                kind: NoticeKind::MicrophonesAndCamerasOn {
+                    microphones: vec!["Mic".into()],
+                    cameras: vec!["Cam".into()],
+                },
+            }],
+            language: None,
+        },
+        "0b010b0901034d6963010343616d00",
+    );
+    assert_wire(
+        &NoticeObservation {
+            generation: 12,
+            notices: vec![Notice {
+                id: 12,
+                kind: NoticeKind::CameraInUse {
+                    program: Some("Zoom".into()),
+                    camera: "Cam".into(),
+                },
+            }],
+            language: None,
+        },
+        "0c010c0a01045a6f6f6d0343616d00",
+    );
+}
+
+/// The recorded camera uses, with each way a use can end.
+#[test]
+fn camera_uses() {
+    assert_wire(&AgentRequest::CameraUses {}, "3b");
+    assert_wire(&AgentRequest::ClearCameraUses {}, "3c");
+    let camera_use = |program: Option<&str>, ended| CameraUse {
+        program: program.map(str::to_owned),
+        camera: "Cam".into(),
+        started: 1,
+        ended,
+    };
+    assert_wire(
+        &vec![
+            camera_use(Some("Zoom"), CameraUseEnd::InUse),
+            camera_use(None, CameraUseEnd::At(9)),
+            camera_use(None, CameraUseEnd::Unknown),
+        ],
+        "0301045a6f6f6d0343616d0100000343616d010109000343616d0102",
     );
 }
 

@@ -46,6 +46,8 @@ gpui-updater = { package = "gpui-updater-pre", version = "0.2" }
 gpui-updater-sparkle = "0.2"
 # Spawns the agent under its own macOS TCC identity (see ipc_client::spawn_agent).
 disclaim = "0.1"
+# Local dates in the camera use list on the Privacy page.
+chrono = { version = "0.4.44", default-features = false, features = ["clock"] }
 url = "2.5.8"
 walkdir = "2.5.0"
 opener = { workspace = true }

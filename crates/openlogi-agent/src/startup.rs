@@ -13,6 +13,8 @@ use futures::stream::{self, Stream};
 use openlogi_agent_core::action_ring::ActionRingManager;
 use openlogi_agent_core::backlight_overlay::BacklightOverlayManager;
 #[cfg(target_os = "windows")]
+use openlogi_agent_core::camera_use::CameraUseLog;
+#[cfg(target_os = "windows")]
 use openlogi_agent_core::cameras::{CameraSwitch, Patience, SystemCameras};
 use openlogi_agent_core::event_monitor::EventMonitor;
 #[cfg(target_os = "windows")]
@@ -83,6 +85,8 @@ pub(crate) async fn bootstrap(config: Config, shutdown: ShutdownRequestSender) -
     let orchestrator = with_system_cameras(orchestrator, &observable);
     #[cfg(target_os = "windows")]
     let orchestrator = with_system_virtual_camera(orchestrator);
+    #[cfg(target_os = "windows")]
+    let orchestrator = with_system_camera_use(orchestrator, &observable);
     let orchestrator = Arc::new(Mutex::new(orchestrator));
     #[cfg(target_os = "windows")]
     start_microphones_and_cameras(&orchestrator).await;
@@ -473,25 +477,46 @@ fn with_system_virtual_camera(mut orchestrator: Orchestrator) -> Orchestrator {
     orchestrator
 }
 
+/// Install the camera use log with its list in the agent's state directory, so the
+/// recorded uses outlive a restart.
+#[cfg(target_os = "windows")]
+fn with_system_camera_use(
+    mut orchestrator: Orchestrator,
+    observable: &Arc<ObservableState>,
+) -> Orchestrator {
+    let file = match state_dir() {
+        Ok(dir) => Some(dir.join("camera-use.json")),
+        Err(error) => {
+            warn!(%error, "no state directory: camera uses are kept for this run only");
+            None
+        }
+    };
+    orchestrator.set_camera_use(Arc::new(CameraUseLog::new(file, Arc::clone(observable))));
+    orchestrator
+}
+
 /// Starts the agent-start step of the microphones and the cameras, and the
 /// watchers that clear a held notice once they go back to normal, in one
 /// detached task. Core Audio and the camera stack can stall on a bad driver, so
 /// agent start never waits for them: this returns as soon as the services are
 /// taken out of the orchestrator. The logon-session marker is read once and
-/// given to both. The virtual camera feed thread starts here too, detached.
+/// given to both. The virtual camera feed and camera use threads start here too,
+/// detached.
 #[cfg(target_os = "windows")]
 async fn start_microphones_and_cameras(orchestrator: &Mutex<Orchestrator>) {
-    let (microphones, cameras, feed) = {
+    let (microphones, cameras, feed, camera_use) = {
         let orchestrator = orchestrator.lock().await;
         (
             orchestrator.microphone_mute(),
             orchestrator.camera_switch(),
             orchestrator.virtual_camera(),
+            orchestrator.camera_use(),
         )
     };
     #[cfg(target_os = "windows")]
     crate::camera_owner::spawn(Arc::clone(&feed));
     camera_feed::spawn(feed);
+    crate::camera_use_watch::spawn(camera_use);
     tokio::spawn(async move {
         let starting = (Arc::clone(&microphones), Arc::clone(&cameras));
         let started = tokio::task::spawn_blocking(move || {

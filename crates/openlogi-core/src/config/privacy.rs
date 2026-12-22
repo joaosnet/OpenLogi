@@ -153,6 +153,9 @@ pub struct PrivacySettings {
     /// Whether a microphone muted by OpenLogi stays muted after the computer
     /// restarts. **On by default.**
     pub keep_after_restart: bool,
+    /// Whether the agent tells the user when a program uses a camera, and keeps a
+    /// list of those uses on this computer. **Off by default.**
+    pub camera_use: bool,
     /// The OpenLogi Camera: what it shows while the real camera is off.
     /// Off by default.
     #[serde(default, skip_serializing_if = "VirtualCameraSettings::is_default")]
@@ -178,6 +181,7 @@ impl Default for PrivacySettings {
             notices: true,
             keep_notice: false,
             keep_after_restart: true,
+            camera_use: false,
             virtual_camera: VirtualCameraSettings::default(),
         }
     }

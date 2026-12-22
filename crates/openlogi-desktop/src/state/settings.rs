@@ -697,6 +697,19 @@ impl AppState {
         StateEvent::SettingsChanged.into()
     }
 
+    /// Show and record the programs that use a camera, and persist it. An
+    /// already-set value writes nothing and is still reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_privacy_camera_use(&mut self, enabled: bool) -> StateEvents {
+        if self.config.app_settings.privacy.camera_use == enabled {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.privacy.camera_use = enabled);
+        self.persist_and_reload("camera use setting");
+        StateEvent::SettingsChanged.into()
+    }
+
     /// Toggle the administrator-mode notice in the main window and persist it.
     /// The window reads the new value on config reload; while off it shows no
     /// notice. An already-set value writes nothing and is still reported; disk

@@ -315,6 +315,7 @@ fn privacy_default_writes_no_table_and_old_files_load_it() {
     assert!(predating.app_settings.privacy.keep_after_restart);
     assert!(predating.app_settings.privacy.notices);
     assert!(!predating.app_settings.privacy.keep_notice);
+    assert!(!predating.app_settings.privacy.camera_use);
 }
 
 #[test]
@@ -337,6 +338,7 @@ fn privacy_full_value_roundtrips() {
         notices: false,
         keep_notice: true,
         keep_after_restart: false,
+        camera_use: true,
         virtual_camera: crate::config::VirtualCameraSettings::default(),
     };
     let body = toml::to_string_pretty(&cfg).expect("serialize");

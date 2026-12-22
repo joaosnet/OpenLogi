@@ -201,6 +201,8 @@ impl SettingsView {
         AppState::refresh_microphones(cx);
         #[cfg(all(target_os = "windows", not(test)))]
         AppState::refresh_cameras(cx);
+        #[cfg(all(target_os = "windows", not(test)))]
+        AppState::apply(cx, AppState::read_camera_uses);
 
         let theme_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("appearance.filter_themes")));
@@ -348,6 +350,8 @@ impl SettingsView {
                 AppState::refresh_microphones(cx);
                 #[cfg(all(target_os = "windows", not(test)))]
                 AppState::refresh_cameras(cx);
+                #[cfg(all(target_os = "windows", not(test)))]
+                AppState::apply(cx, AppState::read_camera_uses);
             }
         })
     }

@@ -12,6 +12,7 @@
 
 pub mod action_ring;
 pub mod backlight_overlay;
+pub mod camera_use;
 pub mod cameras;
 pub mod capture_plan;
 mod dpi;

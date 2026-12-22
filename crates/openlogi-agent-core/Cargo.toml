@@ -29,6 +29,8 @@ backon = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 openlogi-camera-feed = { path = "../openlogi-camera-feed" }
 resvg = { version = "0.46", default-features = false }
+# The list of camera uses kept between runs.
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

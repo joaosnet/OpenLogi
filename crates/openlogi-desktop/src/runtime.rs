@@ -468,6 +468,10 @@ impl Runtime {
                     AppState::apply(cx, |state| state.apply_unpaired(&route, intent, result));
                 });
             }
+            #[cfg(target_os = "windows")]
+            ipc::GuiUpdate::CameraUses(uses) => {
+                cx.update(|cx| AppState::apply(cx, |state| state.set_camera_uses(uses)));
+            }
         }
     }
 

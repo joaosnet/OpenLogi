@@ -204,6 +204,9 @@ pub use succession::Identity;
 ///      CameraNotOff, CameraNotOn, MicrophonesAndCamerasOff,
 ///      MicrophonesAndCamerasOn}` appended after them — the agent turned the
 ///      cameras off or on, alone or with the microphones.
+///      `NoticeKind::CameraInUse` appended after them — a program started using
+///      a camera. `Agent::{camera_uses, clear_camera_uses}` appended — the list
+///      of those uses.
 pub const PROTOCOL_VERSION: u32 = 47;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -976,6 +979,37 @@ pub enum NoticeKind {
         /// The display names of the cameras that are on again.
         cameras: Vec<String>,
     },
+    /// A program started using a camera.
+    CameraInUse {
+        /// The program's name, or `None` when it closed before it could be read.
+        program: Option<String>,
+        /// The display name of the camera.
+        camera: String,
+    },
+}
+
+/// One use of a camera by a program, as the agent recorded it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CameraUse {
+    /// The program's name, or `None` when it closed before it could be read.
+    pub program: Option<String>,
+    /// The display name of the camera.
+    pub camera: String,
+    /// When the use started, in seconds since the Unix epoch.
+    pub started: u64,
+    /// Whether and when it ended.
+    pub ended: CameraUseEnd,
+}
+
+/// How a recorded camera use ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CameraUseEnd {
+    /// The program is still using the camera.
+    InUse,
+    /// The program stopped at this time, in seconds since the Unix epoch.
+    At(u64),
+    /// The agent was not watching when the program stopped.
+    Unknown,
 }
 
 /// One notice the overlay is showing.
@@ -1335,4 +1369,11 @@ pub trait Agent {
     /// again without administrator rights. No-op when the agent is not
     /// elevated.
     async fn restart_unelevated();
+    /// The recorded camera uses, newest first. Empty while
+    /// `PrivacySettings::camera_use` has never been on, and on platforms that do
+    /// not report camera use.
+    async fn camera_uses() -> Vec<CameraUse>;
+    /// Forget every recorded camera use that ended. Returns what remains: the uses
+    /// still going on.
+    async fn clear_camera_uses() -> Vec<CameraUse>;
 }

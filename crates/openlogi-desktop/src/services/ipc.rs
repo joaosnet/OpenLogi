@@ -79,6 +79,8 @@ pub use request::{
     SetLightManualPower, SetLighting, SetPointerSpeed, SetReportRate, SetSidetone, SetSmartShift,
     StartFlowPairing, StartPairing, StopFlowPairing, UnpairDevice,
 };
+#[cfg(target_os = "windows")]
+pub use request::{ClearCameraUses, ReadCameraUses};
 
 /// Complete identity of one Disable Keys write/reload transaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -255,6 +257,10 @@ pub enum GuiUpdate {
         intent: UnpairIntent,
         result: Result<(), UnpairFailure>,
     },
+    /// The camera uses the agent recorded, newest first. Answers
+    /// [`ReadCameraUses`] and [`ClearCameraUses`].
+    #[cfg(target_os = "windows")]
+    CameraUses(Vec<openlogi_ipc::CameraUse>),
 }
 
 /// Why the GUI asked a receiver to drop a pairing, which decides what the

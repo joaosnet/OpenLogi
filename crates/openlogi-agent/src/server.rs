@@ -31,7 +31,7 @@ use openlogi_hid::{
 use openlogi_ipc::transport;
 use openlogi_ipc::{
     ActionRingCommandError, ActionRingInvocation, Agent, AgentSnapshot, AgentStatus,
-    BacklightObservation, ClientKind, ConfigReloadError, FlowIdentity, FlowPairTarget,
+    BacklightObservation, CameraUse, ClientKind, ConfigReloadError, FlowIdentity, FlowPairTarget,
     FlowPairingCommandError, Generation, Identity, LockKeyObservation, MonitorEvent,
     NoticeObservation, Observation, PROTOCOL_VERSION, PairingCommandError, PairingFailure,
     PairingUpdate, RingObservation, SavedConfig, SavedConfigVerdict,
@@ -616,6 +616,23 @@ impl Agent for AgentServer {
             .is_err()
         {
             warn!("restart without administrator rights skipped: lifecycle is gone");
+        }
+    }
+
+    async fn camera_uses(self, _: Context) -> Vec<CameraUse> {
+        self.orchestrator.lock().await.camera_use().uses()
+    }
+
+    async fn clear_camera_uses(self, _: Context) -> Vec<CameraUse> {
+        let log = self.orchestrator.lock().await.camera_use();
+        let clearing = Arc::clone(&log);
+        // Writes the file, so it runs off the async threads.
+        match tokio::task::spawn_blocking(move || clearing.clear()).await {
+            Ok(remaining) => remaining,
+            Err(error) => {
+                warn!(%error, "clearing the camera uses failed");
+                log.uses()
+            }
         }
     }
 }

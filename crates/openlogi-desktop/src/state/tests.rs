@@ -50,6 +50,8 @@ mod asset_targets;
 mod backlight;
 mod bindings;
 mod camera;
+#[cfg(target_os = "windows")]
+mod camera_uses;
 pub(crate) mod device_list;
 mod device_names;
 mod dpi;

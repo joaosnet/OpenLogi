@@ -6072,6 +6072,7 @@ dependencies = [
  "openlogi-ipc",
  "openlogi-ui",
  "resvg 0.46.0",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
@@ -6132,6 +6133,7 @@ dependencies = [
  "tracing",
  "v4l",
  "windows 0.61.3",
+ "windows-core 0.61.2",
  "zune-core 0.5.1",
  "zune-jpeg 0.5.15",
 ]
@@ -6208,6 +6210,7 @@ dependencies = [
  "anyhow",
  "appcatalog",
  "appicon",
+ "chrono",
  "derive_more",
  "disclaim",
  "embed-resource",

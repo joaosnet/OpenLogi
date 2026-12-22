@@ -71,6 +71,12 @@ pub use virtual_camera::{VirtualCamera, VirtualCameraError, create_virtual_camer
 #[cfg(target_os = "windows")]
 mod virtual_camera_windows;
 
+mod camera_use;
+pub use camera_use::{CameraUseError, CameraUseMonitor, CameraUser, watch_camera_use};
+
+#[cfg(target_os = "windows")]
+mod camera_use_windows;
+
 #[cfg(target_os = "windows")]
 mod capture_windows;
 #[cfg(target_os = "windows")]

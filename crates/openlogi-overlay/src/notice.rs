@@ -258,6 +258,16 @@ pub(crate) fn notice_text(kind: &NoticeKind) -> NoticeText {
                 .into(),
             charge: None,
         },
+        NoticeKind::CameraInUse { program, camera } => {
+            let program = program
+                .clone()
+                .unwrap_or_else(|| rust_i18n::t!("privacy.camera_use_unknown").into_owned());
+            NoticeText {
+                title: rust_i18n::t!("overlay.camera_in_use").into_owned().into(),
+                device: format!("{program} · {camera}").into(),
+                charge: None,
+            }
+        }
     }
 }
 
@@ -269,7 +279,7 @@ fn notice_icon(kind: &NoticeKind) -> (&'static str, Hsla) {
         NoticeKind::MicrophonesMuted { .. } => (MIC_OFF_ICON, DETAIL),
         NoticeKind::MicrophonesLive { .. } => (MIC_ICON, DETAIL),
         NoticeKind::CamerasOff { .. } => (CAMERA_OFF_ICON, DETAIL),
-        NoticeKind::CamerasOn { .. } => (CAMERA_ON_ICON, DETAIL),
+        NoticeKind::CamerasOn { .. } | NoticeKind::CameraInUse { .. } => (CAMERA_ON_ICON, DETAIL),
         NoticeKind::CameraNotOff { .. } => (CAMERA_OFF_ICON, WARNING),
         NoticeKind::CameraNotOn { .. } => (CAMERA_ON_ICON, WARNING),
         NoticeKind::MicrophonesAndCamerasOff { .. }
