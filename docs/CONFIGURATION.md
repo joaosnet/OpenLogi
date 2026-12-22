@@ -150,6 +150,30 @@ optional physical device key.
   administrator, the main window shows a notice with a "Restart in normal mode"
   button. The button closes OpenLogi and starts it again without administrator
   rights. Off hides the notice; the agent still runs elevated.
+- `[app_settings.privacy]` (Windows only) sets what the microphone and camera
+  [actions](#microphone-and-camera-actions) do:
+  - `microphones`: `all` (default), `system_default`, or `chosen`, which uses
+    the `chosen_microphones` list
+  - `cameras`: `all` (default) or `chosen`, which uses the `chosen_cameras` list
+  - `chosen_microphones` and `chosen_cameras`: lists of `{ id, name }`, written
+    by the desktop app
+  - `notices` (default `true`): show a notice when an action runs
+  - `keep_notice` (default `false`): keep the notice on screen while the devices
+    are off
+  - `keep_after_restart` (default `true`): what OpenLogi turned off stays off
+    after the computer restarts
+- `[app_settings.privacy.virtual_camera]` (Windows 11 only) sets up the OpenLogi
+  Camera, a virtual camera that other apps can use in place of the real one:
+  - `enabled` (default `false`)
+  - `placeholder`: what it shows while the real camera is off: `last_frame`
+    (default), `image`, or `black`
+  - `fallback`: what it shows when there is no last picture yet: `black`
+    (default) or `image`
+  - `image`: the path of a PNG or JPEG file
+  - `fit`: `fill` (default) crops the image to fill the picture; `whole` shows
+    all of it
+  - `source`: the real camera to show, as `{ id, name }`. Absent uses the first
+    camera listed
 
 `[devices."<physical-key>"]` contains per-device state. Receiver keys look like
 `receiver:<receiver-id>:slot:<number>`; direct, raw-HID, and camera devices use
@@ -357,6 +381,14 @@ Common device fields are:
   app while the device is connected is still written, and so is the speed of
   precision mode. The app stores only `false`. Standalone lights and cameras
   have no such switch
+- `layout_switch` for keyboards (Windows only): switches the Windows input
+  layout with the keyboard. `enabled` (default `false`) turns it on.
+  `on_connect` is the layout to use when the keyboard connects, as the eight hex
+  digits of a layout installed in Windows, for example `"04090409"`; absent
+  changes nothing on connect. `on_disconnect` is `"default"` (the Windows default
+  layout), `"previous"` (the layout in use before the keyboard connected), or
+  eight hex digits. A disconnect waits 1.5 seconds, so a short drop does not
+  change the layout. A layout that is not installed is skipped
 - `report_rate` for mice with an adjustable report rate (HID++ `0x8060` or
   `0x8061`), in hertz. The agent writes it when the mouse reconnects over a
   connection that offers that rate; absent leaves the mouse's own rate
@@ -642,6 +674,19 @@ that fires it is the one that moves.
   the selected one.
 - If the device's receiver slot is paired to another device before the request
   runs, the request is refused.
+
+### Microphone and camera actions
+
+`ToggleMicrophoneMute`, `ToggleCamera` and `ToggleMicrophoneAndCamera` turn the
+devices selected in `[app_settings.privacy]` off, or on again. They work on
+Windows only, and the action list offers them only there. When any selected
+device is on, the press turns them all off.
+
+Turning a camera off disables the device in Windows, which needs administrator
+rights. Windows asks once, when you allow it in the desktop app; OpenLogi then
+registers scheduled tasks that do it without asking again.
+
+### Payload actions
 
 Payload actions use a one-key inline table:
 
