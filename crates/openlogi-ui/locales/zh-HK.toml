@@ -1118,6 +1118,7 @@ camera_use_watch_description = "程式啟動攝錄機時（即使只拍一張相
 camera_use_list = "使用記錄"
 camera_use_empty = "暫無使用記錄"
 camera_use_unavailable = "目前無法讀取清單"
+camera_use_starting = "正在開始監察攝錄機…"
 camera_use_unwatched = "Windows 沒有回報攝錄機的使用情況，因此不會記錄新的使用"
 camera_use_unknown = "未知程式"
 camera_use_now = "%{camera}，自 %{start} 起"

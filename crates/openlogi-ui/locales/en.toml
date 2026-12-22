@@ -1118,6 +1118,7 @@ camera_use_watch_description = "Shows a notice when a program starts taking pict
 camera_use_list = "Recorded uses"
 camera_use_empty = "No use recorded yet"
 camera_use_unavailable = "The list cannot be read right now"
+camera_use_starting = "Starting to watch the cameras…"
 camera_use_unwatched = "Windows is not reporting camera use, so new uses are not listed"
 camera_use_unknown = "Unknown program"
 camera_use_now = "%{camera}, since %{start}"

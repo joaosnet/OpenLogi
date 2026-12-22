@@ -1118,6 +1118,7 @@ camera_use_watch_description = "Näyttää ilmoituksen, kun ohjelma käynnistä�
 camera_use_list = "Tallennetut käytöt"
 camera_use_empty = "Ei vielä tallennettuja käyttöjä"
 camera_use_unavailable = "Luetteloa ei voi lukea juuri nyt"
+camera_use_starting = "Kameroiden seuranta käynnistyy…"
 camera_use_unwatched = "Windows ei ilmoita kameran käytöstä, joten uusia käyttöjä ei tallenneta"
 camera_use_unknown = "Tuntematon ohjelma"
 camera_use_now = "%{camera}, alkaen %{start}"

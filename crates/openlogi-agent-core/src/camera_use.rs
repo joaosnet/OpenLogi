@@ -199,6 +199,15 @@ pub struct WatchSetting {
     pub revision: u64,
 }
 
+/// Which monitor a report comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Monitor {
+    /// The [`WatchSetting::revision`] it was started for.
+    pub revision: u64,
+    /// Its place in the order the monitors started, from 1.
+    pub number: u64,
+}
+
 /// Everything behind the log's lock.
 struct State {
     settings: PrivacySettings,
@@ -206,7 +215,8 @@ struct State {
     uses: CameraUses,
     revision: u64,
     watch: CameraWatch,
-    /// The newest monitor that reported. Older ones are no longer listened to.
+    /// The number of the newest monitor that reported. Older ones are no longer listened
+    /// to.
     monitor: u64,
 }
 
@@ -307,18 +317,21 @@ impl CameraUseLog {
         }
     }
 
-    /// Records a report from the monitor numbered `monitor`: `users` is everyone using
-    /// a camera at `now`, in seconds since the Unix epoch.
+    /// Records a report from `monitor`: `users` is everyone using a camera at `now`, in
+    /// seconds since the Unix epoch.
     ///
-    /// Ignored while the setting is off. Monitors are numbered in the order they start,
-    /// and one that reports after a newer one did is ignored too: it is being replaced,
-    /// and its list can be out of date.
-    pub fn report(&self, monitor: u64, users: &[CameraUser], now: u64) {
+    /// Ignored while the setting is off, and from a monitor started before the setting
+    /// was last turned on. One that reports after a newer one did is ignored too: it is
+    /// being replaced, and its list can be out of date.
+    pub fn report(&self, monitor: Monitor, users: &[CameraUser], now: u64) {
         let mut state = self.state();
-        if !state.settings.camera_use || monitor < state.monitor {
+        if !state.settings.camera_use
+            || monitor.revision != state.revision
+            || monitor.number < state.monitor
+        {
             return;
         }
-        state.monitor = monitor;
+        state.monitor = monitor.number;
         let before = state.uses.recorded();
         let started = state.uses.report(users, now);
         if state.uses.recorded() != before {

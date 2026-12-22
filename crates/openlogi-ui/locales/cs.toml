@@ -1118,6 +1118,7 @@ camera_use_watch_description = "Zobrazí upozornění, když program spustí kam
 camera_use_list = "Zaznamenaná použití"
 camera_use_empty = "Zatím žádné zaznamenané použití"
 camera_use_unavailable = "Seznam teď nelze načíst"
+camera_use_starting = "Spouští se sledování kamer…"
 camera_use_unwatched = "Windows nehlásí použití kamery, nová použití se proto nezapisují"
 camera_use_unknown = "Neznámý program"
 camera_use_now = "%{camera}, od %{start}"

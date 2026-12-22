@@ -1118,6 +1118,7 @@ camera_use_watch_description = "Mostra um aviso quando um programa começa a cap
 camera_use_list = "Utilizações registadas"
 camera_use_empty = "Ainda não há utilizações registadas"
 camera_use_unavailable = "Não é possível ler a lista neste momento"
+camera_use_starting = "A começar a vigiar as câmaras…"
 camera_use_unwatched = "O Windows não está a comunicar a utilização da câmara, por isso as novas utilizações não são registadas"
 camera_use_unknown = "Programa desconhecido"
 camera_use_now = "%{camera}, desde %{start}"

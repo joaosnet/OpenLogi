@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use openlogi_agent_core::camera_use::{CameraUseLog, CameraUser, WatchSetting};
+use openlogi_agent_core::camera_use::{CameraUseLog, CameraUser, Monitor, WatchSetting};
 use openlogi_camera::{CameraUseError, watch_camera_use};
 use tracing::warn;
 
@@ -22,7 +22,8 @@ const CHECK_PERIOD: Duration = Duration::from_secs(5);
 /// restarted.
 const RENEW_AFTER: Duration = Duration::from_mins(5);
 
-/// Keeps a monitor of type `H` for as long as the setting is on.
+/// Keeps a monitor of type `H` for as long as the setting is on. `start` gets the revision
+/// of the setting that the monitor is for.
 struct Watch<H, S> {
     start: S,
     held: Option<(H, Instant)>,
@@ -32,7 +33,7 @@ struct Watch<H, S> {
     last_error: Option<CameraUseError>,
 }
 
-impl<H, S: Fn() -> Result<H, CameraUseError>> Watch<H, S> {
+impl<H, S: Fn(u64) -> Result<H, CameraUseError>> Watch<H, S> {
     fn new(start: S) -> Self {
         Self {
             start,
@@ -76,7 +77,7 @@ impl<H, S: Fn() -> Result<H, CameraUseError>> Watch<H, S> {
                 self.last_error = None;
                 None
             }
-            Plan::Create => match (self.start)() {
+            Plan::Create => match (self.start)(setting.revision) {
                 Ok(monitor) => {
                     self.held = Some((monitor, now));
                     self.last_error = None;
@@ -107,10 +108,11 @@ pub(crate) fn spawn(log: Arc<CameraUseLog>) {
 /// Ticks forever, at once when the setting is switched, logging each new failure.
 fn run(log: &Arc<CameraUseLog>) {
     let started = Cell::new(0);
-    let mut watch = Watch::new(|| {
+    let mut watch = Watch::new(|revision| {
         let log = Arc::clone(log);
-        let monitor = started.get() + 1;
-        started.set(monitor);
+        let number = started.get() + 1;
+        started.set(number);
+        let monitor = Monitor { revision, number };
         watch_camera_use(move |users| log.report(monitor, &others(users), unix_now()))
     });
     let mut setting = log.watch_setting();
@@ -148,7 +150,7 @@ fn unix_now() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::time::Instant;
 
     use openlogi_camera::CameraUseError;
@@ -162,7 +164,7 @@ mod tests {
     #[test]
     fn the_monitor_follows_the_setting_and_is_renewed() {
         let starts = Cell::new(0);
-        let mut watch = Watch::new(|| {
+        let mut watch = Watch::new(|_| {
             starts.set(starts.get() + 1);
             Ok(())
         });
@@ -180,23 +182,23 @@ mod tests {
     }
 
     #[test]
-    fn off_and_on_between_two_ticks_starts_a_new_monitor() {
-        let starts = Cell::new(0);
-        let mut watch = Watch::new(|| {
-            starts.set(starts.get() + 1);
+    fn off_and_on_between_two_ticks_starts_a_monitor_for_the_new_setting() {
+        let started = RefCell::new(Vec::new());
+        let mut watch = Watch::new(|revision| {
+            started.borrow_mut().push(revision);
             Ok(())
         });
         let now = Instant::now();
         watch.tick(setting(true, 1), now);
         watch.tick(setting(true, 3), now);
-        assert_eq!(starts.get(), 2);
+        assert_eq!(*started.borrow(), [1, 3]);
     }
 
     #[test]
     fn a_failed_renewal_keeps_the_old_monitor_and_is_reported_once() {
         let fails = Cell::new(false);
         let error = CameraUseError::Os("refused".to_owned());
-        let mut watch = Watch::new(|| {
+        let mut watch = Watch::new(|_| {
             if fails.get() {
                 Err(error.clone())
             } else {

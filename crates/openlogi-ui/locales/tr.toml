@@ -1118,6 +1118,7 @@ camera_use_watch_description = "Bir program kamerayla görüntü almaya başlad�
 camera_use_list = "Kaydedilen kullanımlar"
 camera_use_empty = "Henüz kaydedilmiş kullanım yok"
 camera_use_unavailable = "Liste şu anda okunamıyor"
+camera_use_starting = "Kameralar izlenmeye başlanıyor…"
 camera_use_unwatched = "Windows kamera kullanımını bildirmiyor, bu yüzden yeni kullanımlar listelenmiyor"
 camera_use_unknown = "Bilinmeyen program"
 camera_use_now = "%{camera}, başlangıç: %{start}"

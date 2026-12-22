@@ -1118,6 +1118,7 @@ camera_use_watch_description = "写真1枚だけでも、プログラムがカ�
 camera_use_list = "使用の記録"
 camera_use_empty = "まだ記録はありません"
 camera_use_unavailable = "現在リストを読み込めません"
+camera_use_starting = "カメラの監視を開始しています…"
 camera_use_unwatched = "Windows がカメラの使用を報告していないため、新しい使用は記録されません"
 camera_use_unknown = "不明なプログラム"
 camera_use_now = "%{camera}、%{start} から使用中"

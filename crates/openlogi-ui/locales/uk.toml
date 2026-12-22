@@ -1118,6 +1118,7 @@ camera_use_watch_description = "Показує сповіщення, коли п
 camera_use_list = "Записані використання"
 camera_use_empty = "Записів ще немає"
 camera_use_unavailable = "Зараз не вдається прочитати список"
+camera_use_starting = "Починається спостереження за камерами…"
 camera_use_unwatched = "Windows не повідомляє про використання камери, тому нові записи не додаються"
 camera_use_unknown = "Невідома програма"
 camera_use_now = "%{camera}, з %{start}"

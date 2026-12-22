@@ -507,8 +507,8 @@ fn camera_use_list_item(view: &CameraUsesView) -> SettingItem {
     }
 }
 
-/// What the heading row says about the list: first what went wrong, then that it is
-/// empty.
+/// What the heading row says about the list: first what went wrong, then that watching
+/// has not started yet, then that the list is empty.
 fn camera_use_list_note(view: &CameraUsesView) -> Option<SharedString> {
     match &view.list {
         CameraUseList::Unavailable => Some(tr!("privacy.camera_use_unavailable")),
@@ -517,6 +517,9 @@ fn camera_use_list_note(view: &CameraUsesView) -> Option<SharedString> {
         }
         CameraUseList::Read(report) if report.watch == CameraWatch::Unavailable => {
             Some(tr!("privacy.camera_use_unwatched"))
+        }
+        CameraUseList::Read(report) if report.watch == CameraWatch::Starting => {
+            Some(tr!("privacy.camera_use_starting"))
         }
         CameraUseList::Read(report) if report.uses.is_empty() => {
             Some(tr!("privacy.camera_use_empty"))
@@ -1177,8 +1180,8 @@ mod tests {
         }
     }
 
-    /// The heading row tells an empty list from one that could not be read, watched or
-    /// cleared.
+    /// The heading row tells an empty list from one that is not watched yet, and from one
+    /// that could not be read, watched or cleared.
     #[test]
     fn the_camera_use_heading_says_what_went_wrong() {
         let _locale = LOCALE_LOCK.lock().unwrap();
@@ -1192,6 +1195,10 @@ mod tests {
             watch: CameraWatch::Unavailable,
             ..used.clone()
         };
+        let starting = CameraUseReport {
+            watch: CameraWatch::Starting,
+            uses: Vec::new(),
+        };
         assert_eq!(note(CameraUseList::Unread, false), None);
         assert_eq!(note(CameraUseList::Read(used.clone()), false), None);
         for (list, clear_failed, expected) in [
@@ -1199,6 +1206,11 @@ mod tests {
                 CameraUseList::Read(report(Vec::new())),
                 false,
                 "No use recorded yet",
+            ),
+            (
+                CameraUseList::Read(starting),
+                false,
+                "Starting to watch the cameras…",
             ),
             (
                 CameraUseList::Unavailable,

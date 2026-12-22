@@ -5,7 +5,7 @@ use std::time::Duration;
 use openlogi_core::config::PrivacySettings;
 use openlogi_ipc::{CameraUse, CameraUseEnd, CameraWatch, NoticeKind};
 
-use super::{CameraUseLog, CameraUser, CameraUses, KEPT, SAME_USE_SECONDS};
+use super::{CameraUseLog, CameraUser, CameraUses, KEPT, Monitor, SAME_USE_SECONDS};
 use crate::observable::ObservableState;
 
 fn user(process_id: u32, program: &str) -> CameraUser {
@@ -44,6 +44,15 @@ fn watching() -> PrivacySettings {
         camera_use: true,
         ..PrivacySettings::default()
     }
+}
+
+/// A report from monitor `number`, started for the setting as it is now.
+fn report(log: &CameraUseLog, number: u64, users: &[CameraUser], now: u64) {
+    let monitor = Monitor {
+        revision: log.watch_setting().revision,
+        number,
+    };
+    log.report(monitor, users, now);
 }
 
 fn notices(log: &CameraUseLog) -> Vec<NoticeKind> {
@@ -149,8 +158,8 @@ fn the_oldest_finished_uses_go_first() {
 #[test]
 fn clearing_keeps_the_uses_still_going_on() {
     let log = log(None, watching());
-    log.report(1, &[user(1, "Zoom")], 100);
-    log.report(1, &[user(2, "Teams")], 110);
+    report(&log, 1, &[user(1, "Zoom")], 100);
+    report(&log, 1, &[user(2, "Teams")], 110);
     assert_eq!(
         log.clear().expect("nothing to write").uses,
         [recorded(Some("Teams"), 110, CameraUseEnd::InUse)]
@@ -161,8 +170,8 @@ fn clearing_keeps_the_uses_still_going_on() {
 #[test]
 fn a_started_use_posts_one_notice() {
     let log = log(None, watching());
-    log.report(1, &[user(1, "Zoom")], 100);
-    log.report(1, &[user(1, "Zoom")], 101);
+    report(&log, 1, &[user(1, "Zoom")], 100);
+    report(&log, 1, &[user(1, "Zoom")], 101);
     assert_eq!(
         notices(&log),
         [NoticeKind::CameraInUse {
@@ -181,7 +190,7 @@ fn without_notices_the_use_is_still_recorded() {
             ..watching()
         },
     );
-    log.report(1, &[user(1, "Zoom")], 100);
+    report(&log, 1, &[user(1, "Zoom")], 100);
     assert!(notices(&log).is_empty());
     assert_eq!(log.uses().uses.len(), 1);
 }
@@ -191,7 +200,7 @@ fn nothing_is_recorded_while_the_setting_is_off() {
     let log = log(None, PrivacySettings::default());
     assert!(!log.watch_setting().enabled);
     assert_eq!(log.uses().watch, CameraWatch::Off);
-    log.report(1, &[user(1, "Zoom")], 100);
+    report(&log, 1, &[user(1, "Zoom")], 100);
     assert!(log.uses().uses.is_empty());
     assert!(notices(&log).is_empty());
 }
@@ -199,7 +208,7 @@ fn nothing_is_recorded_while_the_setting_is_off() {
 #[test]
 fn turning_the_setting_off_leaves_the_end_unknown() {
     let log = log(None, watching());
-    log.report(1, &[user(1, "Zoom")], 100);
+    report(&log, 1, &[user(1, "Zoom")], 100);
     log.configure(PrivacySettings::default(), None);
     assert_eq!(
         log.uses().uses,
@@ -212,8 +221,8 @@ fn the_list_survives_a_restart_without_the_open_end() {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let file = dir.path().join("state").join("camera-use.json");
     let first = log(Some(file.clone()), watching());
-    first.report(1, &[user(1, "Zoom")], 100);
-    first.report(1, &[user(2, "Teams")], 110);
+    report(&first, 1, &[user(1, "Zoom")], 100);
+    report(&first, 1, &[user(2, "Teams")], 110);
     drop(first);
 
     let second = log(Some(file.clone()), watching());
@@ -222,13 +231,13 @@ fn the_list_survives_a_restart_without_the_open_end() {
         recorded(Some("Zoom"), 100, CameraUseEnd::At(110)),
     ];
     assert_eq!(second.uses().uses, earlier);
-    second.report(1, &[user(2, "Teams")], 111);
+    report(&second, 1, &[user(2, "Teams")], 111);
     assert_eq!(
         second.uses().uses.len(),
         3,
         "an earlier run's use never continues"
     );
-    second.report(1, &[], 112);
+    report(&second, 1, &[], 112);
     second.clear().expect("the file can be replaced");
     assert!(log(Some(file), watching()).uses().uses.is_empty());
 }
@@ -250,7 +259,7 @@ fn two_photos_two_seconds_apart_are_two_uses_with_two_notices() {
         (vec![user(1, "Photo")], 102),
         (Vec::new(), 102),
     ] {
-        log.report(1, &users, now);
+        report(&log, 1, &users, now);
     }
     assert_eq!(
         log.uses().uses,
@@ -267,8 +276,8 @@ fn programs_with_one_file_name_in_two_folders_are_two_uses() {
     let log = log(None, watching());
     let known = user(1, "good/Zoom");
     let other = user(2, "other/Zoom");
-    log.report(1, std::slice::from_ref(&known), 100);
-    log.report(1, &[known, other], 110);
+    report(&log, 1, std::slice::from_ref(&known), 100);
+    report(&log, 1, &[known, other], 110);
     assert_eq!(log.uses().uses.len(), 2);
     assert_eq!(notices(&log).len(), 2);
     assert!(
@@ -283,15 +292,15 @@ fn programs_with_one_file_name_in_two_folders_are_two_uses() {
 #[test]
 fn a_new_monitor_continues_the_use_and_silences_the_old_one() {
     let log = log(None, watching());
-    log.report(1, &[user(1, "Zoom")], 100);
-    log.report(2, &[], 400);
-    log.report(2, &[user(1, "Zoom")], 400);
+    report(&log, 1, &[user(1, "Zoom")], 100);
+    report(&log, 2, &[], 400);
+    report(&log, 2, &[user(1, "Zoom")], 400);
     assert_eq!(
         log.uses().uses,
         [recorded(Some("Zoom"), 100, CameraUseEnd::InUse)]
     );
-    log.report(2, &[], 410);
-    log.report(1, &[user(1, "Zoom")], 410);
+    report(&log, 2, &[], 410);
+    report(&log, 1, &[user(1, "Zoom")], 410);
     assert_eq!(
         log.uses().uses,
         [recorded(Some("Zoom"), 100, CameraUseEnd::At(410))],
@@ -304,13 +313,13 @@ fn a_new_monitor_continues_the_use_and_silences_the_old_one() {
 fn turning_the_setting_off_and_on_records_the_current_use_again() {
     let log = log(None, watching());
     let before = log.watch_setting();
-    log.report(1, &[user(1, "Zoom")], 100);
+    report(&log, 1, &[user(1, "Zoom")], 100);
     log.configure(PrivacySettings::default(), None);
     log.configure(watching(), None);
     let after = log.wait_for_switch(before.revision, Duration::ZERO);
     assert!(after.enabled);
     assert_ne!(after.revision, before.revision);
-    log.report(2, &[user(1, "Zoom")], 101);
+    report(&log, 2, &[user(1, "Zoom")], 101);
     assert_eq!(
         log.uses().uses,
         [
@@ -318,6 +327,27 @@ fn turning_the_setting_off_and_on_records_the_current_use_again() {
             recorded(Some("Zoom"), 100, CameraUseEnd::Unknown),
         ]
     );
+}
+
+#[test]
+fn a_late_report_from_before_the_setting_went_off_is_ignored() {
+    let log = log(None, watching());
+    let old = Monitor {
+        revision: log.watch_setting().revision,
+        number: 1,
+    };
+    log.report(old, &[user(1, "Zoom")], 100);
+    log.configure(PrivacySettings::default(), None);
+    log.configure(watching(), None);
+    let before = log.uses();
+    // Before the new monitor reports, and after.
+    log.report(old, &[user(1, "Zoom")], 101);
+    assert_eq!(log.uses(), before);
+    report(&log, 2, &[user(2, "Teams")], 102);
+    let current = log.uses();
+    log.report(old, &[], 103);
+    assert_eq!(log.uses(), current);
+    assert_eq!(notices(&log).len(), 2);
 }
 
 #[test]
@@ -350,8 +380,8 @@ fn a_list_that_cannot_be_written_is_not_cleared() {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let file = dir.path().join("camera-use.json");
     let log = log(Some(file.clone()), watching());
-    log.report(1, &[user(1, "Zoom")], 100);
-    log.report(1, &[], 110);
+    report(&log, 1, &[user(1, "Zoom")], 100);
+    report(&log, 1, &[], 110);
     let before = log.uses();
     // A folder in the file's place cannot be replaced by a file.
     std::fs::remove_file(&file).expect("remove the list");

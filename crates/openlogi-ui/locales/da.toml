@@ -1118,6 +1118,7 @@ camera_use_watch_description = "Viser en meddelelse, når et program starter kam
 camera_use_list = "Registreret brug"
 camera_use_empty = "Ingen brug registreret endnu"
 camera_use_unavailable = "Listen kan ikke læses lige nu"
+camera_use_starting = "Begynder at holde øje med kameraerne…"
 camera_use_unwatched = "Windows rapporterer ikke brug af kameraet, så ny brug kommer ikke på listen"
 camera_use_unknown = "Ukendt program"
 camera_use_now = "%{camera}, siden %{start}"

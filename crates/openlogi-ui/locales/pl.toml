@@ -1118,6 +1118,7 @@ camera_use_watch_description = "Pokazuje powiadomienie, gdy program włącza kam
 camera_use_list = "Zapisane użycia"
 camera_use_empty = "Brak zapisanych użyć"
 camera_use_unavailable = "Nie można teraz odczytać listy"
+camera_use_starting = "Rozpoczynanie obserwowania kamer…"
 camera_use_unwatched = "Windows nie zgłasza użycia kamery, więc nowe użycia nie są zapisywane"
 camera_use_unknown = "Nieznany program"
 camera_use_now = "%{camera}, od %{start}"

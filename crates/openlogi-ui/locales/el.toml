@@ -1118,6 +1118,7 @@ camera_use_watch_description = "Εμφανίζει ειδοποίηση όταν
 camera_use_list = "Καταγεγραμμένες χρήσεις"
 camera_use_empty = "Δεν έχει καταγραφεί χρήση ακόμη"
 camera_use_unavailable = "Η λίστα δεν μπορεί να διαβαστεί αυτή τη στιγμή"
+camera_use_starting = "Έναρξη παρακολούθησης των καμερών…"
 camera_use_unwatched = "Τα Windows δεν αναφέρουν τη χρήση της κάμερας, οπότε οι νέες χρήσεις δεν καταγράφονται"
 camera_use_unknown = "Άγνωστο πρόγραμμα"
 camera_use_now = "%{camera}, από %{start}"
