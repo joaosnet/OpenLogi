@@ -193,9 +193,10 @@ pub use succession::Identity;
 ///      `Action::{EasySwitchChannel1, EasySwitchChannel2, EasySwitchChannel3}`
 ///      and `ActionRingIcon::{Channel1, Channel2, Channel3}` appended after
 ///      them — a device's move to another Easy-Switch channel, bound to a
-///      button or an Actions Ring slot. `AgentStatus::elevated` appended —
-///      the agent runs with administrator rights. `Agent::restart_unelevated`
-///      appended — restart the GUI and agent without them.
+///      button or an Actions Ring slot.
+/// v47: `AgentStatus::elevated` appended — the agent runs with administrator
+///      rights. `Agent::restart_unelevated` appended — restart the GUI and
+///      agent without them.
 ///      `NoticeKind::LayoutSwitched` appended — the agent switched the Windows
 ///      input layout for a keyboard's connect or disconnect.
 ///      `NoticeKind::{MicrophonesMuted, MicrophonesLive}` appended — the agent
@@ -203,7 +204,7 @@ pub use succession::Identity;
 ///      CameraNotOff, CameraNotOn, MicrophonesAndCamerasOff,
 ///      MicrophonesAndCamerasOn}` appended after them — the agent turned the
 ///      cameras off or on, alone or with the microphones.
-pub const PROTOCOL_VERSION: u32 = 46;
+pub const PROTOCOL_VERSION: u32 = 47;
 
 /// Environment variable through which the agent hands a supervised helper the
 /// run token it will serve, so the helper knows which agent it belongs to
