@@ -10,9 +10,50 @@ use openlogi_core::config::{
     MouseProfileTarget, ThumbwheelSensitivity, UiScale, VerticalScrollSensitivity,
 };
 #[cfg(target_os = "windows")]
-use openlogi_core::config::{ChosenMicrophone, MicrophoneTargets};
+use openlogi_core::config::{CameraTargets, ChosenCamera, ChosenMicrophone, MicrophoneTargets};
 use openlogi_core::hid::DeviceRoute;
 use openlogi_core::update_feed::UpdateChannel;
+
+/// Whether a device is on its Privacy page chosen list. Names the two states
+/// that a `bool` would otherwise carry.
+#[cfg(target_os = "windows")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChoiceStatus {
+    /// The device is on the chosen list.
+    Chosen,
+    /// The device is not on the chosen list.
+    NotChosen,
+}
+
+/// Put `entry` on a chosen list or take it off. A chosen entry already in the
+/// list is replaced so its stored name follows the latest read. Returns whether
+/// the list changed.
+#[cfg(target_os = "windows")]
+fn set_choice<T: Clone + PartialEq>(
+    list: &mut Vec<T>,
+    entry: &T,
+    same_device: impl Fn(&T) -> bool,
+    status: ChoiceStatus,
+) -> bool {
+    match (list.iter().position(same_device), status) {
+        (Some(index), ChoiceStatus::Chosen) => {
+            if list[index] == *entry {
+                return false;
+            }
+            list[index] = entry.clone();
+            true
+        }
+        (None, ChoiceStatus::Chosen) => {
+            list.push(entry.clone());
+            true
+        }
+        (Some(index), ChoiceStatus::NotChosen) => {
+            list.remove(index);
+            true
+        }
+        (None, ChoiceStatus::NotChosen) => false,
+    }
+}
 
 impl AppState {
     /// App-wide settings backing the Settings window (launch-at-login,
@@ -478,34 +519,54 @@ impl AppState {
     pub fn commit_microphone_chosen(
         &mut self,
         microphone: &ChosenMicrophone,
-        chosen: bool,
+        status: ChoiceStatus,
     ) -> StateEvents {
         let changed = self.config.edit(|config| {
-            let list = &mut config.app_settings.privacy.chosen_microphones;
-            match (
-                list.iter().position(|item| item.id == microphone.id),
-                chosen,
-            ) {
-                (Some(index), true) => {
-                    if list[index].name == microphone.name {
-                        return false;
-                    }
-                    list[index].name.clone_from(&microphone.name);
-                    true
-                }
-                (None, true) => {
-                    list.push(microphone.clone());
-                    true
-                }
-                (Some(index), false) => {
-                    list.remove(index);
-                    true
-                }
-                (None, false) => false,
-            }
+            set_choice(
+                &mut config.app_settings.privacy.chosen_microphones,
+                microphone,
+                |item| item.id == microphone.id,
+                status,
+            )
         });
         if changed {
             self.persist_and_reload("chosen microphones");
+        }
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Choose which cameras the camera action turns off, and persist it. An
+    /// already-set value writes nothing and is still reported.
+    #[cfg(target_os = "windows")]
+    pub fn commit_camera_targets(&mut self, targets: CameraTargets) -> StateEvents {
+        if self.config.app_settings.privacy.cameras == targets {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.privacy.cameras = targets);
+        self.persist_and_reload("camera targets");
+        StateEvent::SettingsChanged.into()
+    }
+
+    /// Add or remove one camera from the chosen list, and persist it. Adding an
+    /// id already in the list only refreshes its stored name. Removing an id not
+    /// in the list writes nothing.
+    #[cfg(target_os = "windows")]
+    pub fn commit_camera_chosen(
+        &mut self,
+        camera: &ChosenCamera,
+        status: ChoiceStatus,
+    ) -> StateEvents {
+        let changed = self.config.edit(|config| {
+            set_choice(
+                &mut config.app_settings.privacy.chosen_cameras,
+                camera,
+                |item| item.id == camera.id,
+                status,
+            )
+        });
+        if changed {
+            self.persist_and_reload("chosen cameras");
         }
         StateEvent::SettingsChanged.into()
     }

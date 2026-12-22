@@ -62,6 +62,16 @@ pub use microphone::{
 mod session;
 pub use session::{SessionStart, mark_logon_session};
 
+mod system_camera;
+pub use system_camera::{
+    CameraConnection, CameraError, CameraPermission, CameraPower, SystemCamera,
+    allow_camera_switching, camera_key, camera_permission, remove_camera_switching,
+    request_camera_power, system_cameras,
+};
+
+mod elevate;
+pub use elevate::{ElevateError, ElevatedRun, run_elevated};
+
 /// Logitech's USB/Bluetooth vendor id (`0x046D`), widened from
 /// [`openlogi_core::hid::LOGITECH_VENDOR_ID`] because the hook's identity
 /// sources (IOKit, evdev) hand it back as a `u32`.

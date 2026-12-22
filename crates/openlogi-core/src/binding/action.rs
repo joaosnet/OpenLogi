@@ -267,6 +267,13 @@ pub enum Action {
     /// Mute or unmute the microphones OpenLogi acts on (see
     /// `PrivacySettings`). Appended last: bincode encodes the variant index.
     ToggleMicrophoneMute,
+    /// Turn the physical cameras off, or back on, through the elevated
+    /// permission (see `PrivacySettings`). Appended last: bincode encodes the
+    /// variant index.
+    ToggleCamera,
+    /// Mute or unmute the microphones and turn the cameras off or on as one
+    /// action. Appended last: bincode encodes the variant index.
+    ToggleMicrophoneAndCamera,
 }
 
 /// Which of a held chord's keys stay down for the lifetime of the press.
@@ -379,6 +386,8 @@ macro_rules! for_each_unit_action {
             VolumeDown "Volume Down" "actions.volume_down" Media VolumeDown,
             MuteVolume "Mute" "actions.mute" Media Mute,
             ToggleMicrophoneMute "Mute Microphone" "actions.mute_microphone" Media MicOff,
+            ToggleCamera "Turn Off Camera" "actions.turn_off_camera" Media VideoOff,
+            ToggleMicrophoneAndCamera "Turn Off Microphone and Camera" "actions.turn_off_microphone_and_camera" Media Shield,
             // DPI
             CycleDpiPresets "Cycle DPI Presets" "pointer.cycle_dpi_presets" Dpi Gauge,
             NextDpiPreset "Next DPI Preset" "pointer.next_dpi_preset" Dpi ArrowUp,
@@ -516,12 +525,16 @@ impl Action {
     /// Whether this action can be offered in the pickers on the running platform.
     ///
     /// Every action is offered everywhere except [`Action::ToggleMicrophoneMute`],
-    /// which needs Windows Core Audio and is only offered on Windows. The variant
-    /// still exists elsewhere so saved bindings keep deserializing.
+    /// [`Action::ToggleCamera`] and [`Action::ToggleMicrophoneAndCamera`], which
+    /// need Windows Core Audio or the Windows device tree and are only offered on
+    /// Windows. The variants still exist elsewhere so saved bindings keep
+    /// deserializing.
     #[must_use]
     pub fn is_offered_on_this_platform(&self) -> bool {
         match self {
-            Self::ToggleMicrophoneMute => cfg!(target_os = "windows"),
+            Self::ToggleMicrophoneMute | Self::ToggleCamera | Self::ToggleMicrophoneAndCamera => {
+                cfg!(target_os = "windows")
+            }
             _ => true,
         }
     }

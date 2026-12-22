@@ -269,3 +269,77 @@ fn a_microphone_card_names_the_microphones_and_has_no_charge() {
     assert_eq!(notice_icon(&muted).0, MIC_OFF_ICON);
     assert_eq!(notice_icon(&live).0, MIC_ICON);
 }
+
+#[test]
+fn a_camera_card_names_the_cameras_and_a_failed_switch_names_nothing() {
+    let _locale = crate::tests::LOCALE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let off = NoticeKind::CamerasOff {
+        cameras: vec!["Webcam".to_owned(), "Brio".to_owned()],
+    };
+    assert_eq!(
+        notice_text(&off),
+        NoticeText {
+            title: "Camera off".into(),
+            device: "Webcam, Brio".into(),
+            charge: None,
+        }
+    );
+    assert_eq!(notice_icon(&off), (CAMERA_OFF_ICON, DETAIL));
+    let on = NoticeKind::CamerasOn {
+        cameras: vec!["Webcam".to_owned()],
+    };
+    assert_eq!(notice_icon(&on), (CAMERA_ON_ICON, DETAIL));
+    assert_eq!(notice_text(&on).title, "Camera on");
+    let failed_off = NoticeKind::CameraNotOff {
+        cameras: vec!["Webcam".to_owned()],
+    };
+    assert_eq!(
+        notice_text(&failed_off),
+        NoticeText {
+            title: "The camera did not turn off".into(),
+            device: "Webcam".into(),
+            charge: None,
+        }
+    );
+    assert_eq!(notice_icon(&failed_off), (CAMERA_OFF_ICON, WARNING));
+    let failed_on = NoticeKind::CameraNotOn {
+        cameras: vec!["Webcam".to_owned()],
+    };
+    assert_eq!(notice_icon(&failed_on), (CAMERA_ON_ICON, WARNING));
+    assert_eq!(notice_text(&failed_on).title, "The camera did not turn on");
+}
+
+#[test]
+fn a_combined_card_names_the_microphones_then_the_cameras() {
+    let _locale = crate::tests::LOCALE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let off = NoticeKind::MicrophonesAndCamerasOff {
+        microphones: vec!["Headset".to_owned()],
+        cameras: vec!["Webcam".to_owned(), "Brio".to_owned()],
+    };
+    assert_eq!(
+        notice_text(&off),
+        NoticeText {
+            title: "Microphone and camera off".into(),
+            device: "Headset, Webcam, Brio".into(),
+            charge: None,
+        }
+    );
+    assert_eq!(notice_icon(&off), (PRIVACY_ICON, DETAIL));
+    let on = NoticeKind::MicrophonesAndCamerasOn {
+        microphones: vec![],
+        cameras: vec!["Webcam".to_owned()],
+    };
+    assert_eq!(
+        notice_text(&on),
+        NoticeText {
+            title: "Microphone and camera on".into(),
+            device: "Webcam".into(),
+            charge: None,
+        }
+    );
+    assert_eq!(notice_icon(&on), (PRIVACY_ICON, DETAIL));
+}

@@ -1,0 +1,290 @@
+//! The camera list, the camera rows, the camera choices, and the permission
+//! change flow. The tests inject their own cameras, permission, and elevated
+//! runner, and never read the real devices or start an elevated process.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use gpui::{AppContext as _, TestAppContext};
+use openlogi_core::config::{CameraTargets, ChosenCamera, Config};
+use openlogi_hook::{
+    CameraConnection, CameraPermission, CameraPower, ElevateError, ElevatedRun, SystemCamera,
+    camera_key,
+};
+
+use crate::services::assets::AssetResolver;
+use crate::state::system_cameras::{CameraRequestOutcome, ElevatedRunner, run_camera_request};
+use crate::state::{
+    AppState, CameraPermissionRequest, CameraRow, CameraStatus, ChoiceStatus, Sources, StateEvent,
+    camera_rows,
+};
+
+/// An elevated runner that records its arguments and always gives `answer`.
+pub(crate) struct FakeRunner {
+    /// The arguments of every call, in order.
+    pub(crate) calls: Mutex<Vec<Vec<String>>>,
+    /// What every call returns.
+    answer: Result<ElevatedRun, ElevateError>,
+}
+
+impl FakeRunner {
+    /// A runner that answers every call with `answer`.
+    pub(crate) fn answering(answer: Result<ElevatedRun, ElevateError>) -> Arc<Self> {
+        Arc::new(Self {
+            calls: Mutex::new(Vec::new()),
+            answer,
+        })
+    }
+}
+
+impl ElevatedRunner for FakeRunner {
+    fn run(&self, arguments: &[String]) -> Result<ElevatedRun, ElevateError> {
+        self.calls
+            .lock()
+            .expect("the fake runner lock is not poisoned")
+            .push(arguments.to_vec());
+        self.answer.clone()
+    }
+}
+
+fn camera(id: &str, name: &str, connected: bool) -> SystemCamera {
+    SystemCamera {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        connection: if connected {
+            CameraConnection::Connected {
+                power: CameraPower::On,
+            }
+        } else {
+            CameraConnection::Disconnected
+        },
+    }
+}
+
+fn chosen(id: &str, name: &str) -> ChosenCamera {
+    ChosenCamera {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+/// A permission that covers exactly the listed instance ids.
+fn permission(ids: &[&str]) -> CameraPermission {
+    CameraPermission {
+        cameras: ids.iter().map(|id| camera_key(id)).collect::<BTreeSet<_>>(),
+    }
+}
+
+fn state() -> AppState {
+    let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+    AppState::new(Sources::in_memory(
+        Config::ephemeral(),
+        &AssetResolver::new(),
+        commands,
+    ))
+}
+
+fn row(id: &str, name: &str, status: CameraStatus, chosen: bool, allowed: bool) -> CameraRow {
+    CameraRow {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        status,
+        chosen,
+        allowed,
+    }
+}
+
+#[test]
+fn rows_list_the_connected_cameras_then_chosen_ones_that_are_not_connected() {
+    let catalog = [
+        camera("a", "Webcam", true),
+        camera("b", "Old cam", false),
+        camera("c", "Dock cam", true),
+    ];
+    let chosen_list = [chosen("c", "Dock cam"), chosen("d", "Gone cam")];
+
+    assert_eq!(
+        camera_rows(&catalog, &chosen_list, &permission(&["c"])),
+        vec![
+            row("a", "Webcam", CameraStatus::Connected, false, false),
+            row("c", "Dock cam", CameraStatus::Connected, true, true),
+            row("d", "Gone cam", CameraStatus::Disconnected, true, false),
+        ]
+    );
+}
+
+#[test]
+fn a_chosen_camera_listed_as_disconnected_is_a_disconnected_row() {
+    let catalog = [camera("b", "Old cam", false)];
+
+    assert_eq!(
+        camera_rows(
+            &catalog,
+            &[chosen("b", "Old cam")],
+            &CameraPermission::default()
+        ),
+        vec![row("b", "Old cam", CameraStatus::Disconnected, true, false)]
+    );
+}
+
+#[test]
+fn a_new_camera_list_is_stored_and_reported_only_when_it_changes() {
+    let mut state = state();
+    let cameras = vec![camera("a", "Webcam", true)];
+    let access = permission(&["a"]);
+
+    assert_eq!(
+        state.set_system_cameras(cameras.clone(), access.clone()),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(state.cameras(), cameras.as_slice());
+    assert_eq!(state.camera_access(), &access);
+    assert_eq!(state.set_system_cameras(cameras, access), []);
+}
+
+#[test]
+fn the_camera_targets_are_stored() {
+    let mut state = state();
+
+    assert_eq!(
+        state.commit_camera_targets(CameraTargets::Chosen),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(state.app_settings().privacy.cameras, CameraTargets::Chosen);
+    assert_eq!(
+        state.commit_camera_targets(CameraTargets::Chosen),
+        [StateEvent::SettingsChanged]
+    );
+}
+
+#[test]
+fn choosing_a_camera_adds_it_once_and_unchoosing_removes_it() {
+    let mut state = state();
+
+    assert_eq!(
+        state.commit_camera_chosen(&chosen("a", "Webcam"), ChoiceStatus::Chosen),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(
+        state.commit_camera_chosen(&chosen("a", "Webcam"), ChoiceStatus::Chosen),
+        [StateEvent::SettingsChanged]
+    );
+    assert_eq!(
+        state.app_settings().privacy.chosen_cameras,
+        vec![chosen("a", "Webcam")]
+    );
+
+    assert_eq!(
+        state.commit_camera_chosen(&chosen("a", "Webcam"), ChoiceStatus::NotChosen),
+        [StateEvent::SettingsChanged]
+    );
+    assert!(state.app_settings().privacy.chosen_cameras.is_empty());
+    assert_eq!(
+        state.commit_camera_chosen(&chosen("a", "Webcam"), ChoiceStatus::NotChosen),
+        [StateEvent::SettingsChanged]
+    );
+    assert!(state.app_settings().privacy.chosen_cameras.is_empty());
+}
+
+#[test]
+fn a_second_camera_request_is_ignored_while_one_runs() {
+    let mut state = state();
+
+    assert!(state.start_camera_request().is_some());
+    assert!(state.start_camera_request().is_none());
+    state.finish_camera_request();
+    assert!(state.start_camera_request().is_some());
+}
+
+#[test]
+fn each_permission_change_passes_the_arguments_the_agent_expects() {
+    assert_eq!(
+        CameraPermissionRequest::AllCameras.arguments(),
+        ["camera-permission", "allow"]
+    );
+    assert_eq!(
+        CameraPermissionRequest::OneCamera("cam-a".to_owned()).arguments(),
+        ["camera-permission", "allow-camera", "cam-a"]
+    );
+    assert_eq!(
+        CameraPermissionRequest::Remove.arguments(),
+        ["camera-permission", "remove"]
+    );
+}
+
+#[test]
+fn a_finished_permission_change_is_applied_and_its_arguments_are_passed_through() {
+    let runner = FakeRunner::answering(Ok(ElevatedRun::Finished { exit_code: 0 }));
+
+    assert_eq!(
+        run_camera_request(runner.as_ref(), &CameraPermissionRequest::Remove),
+        CameraRequestOutcome::Applied
+    );
+    assert_eq!(
+        *runner.calls.lock().expect("lock"),
+        vec![vec!["camera-permission".to_owned(), "remove".to_owned()]]
+    );
+}
+
+#[test]
+fn a_declined_or_failed_permission_change_is_classified_for_the_log() {
+    let declined = FakeRunner::answering(Ok(ElevatedRun::Declined));
+    let exited = FakeRunner::answering(Ok(ElevatedRun::Finished { exit_code: 3 }));
+    let failed = FakeRunner::answering(Err(ElevateError::Os("boom".to_owned())));
+
+    assert_eq!(
+        run_camera_request(declined.as_ref(), &CameraPermissionRequest::AllCameras),
+        CameraRequestOutcome::Declined
+    );
+    assert_eq!(
+        run_camera_request(exited.as_ref(), &CameraPermissionRequest::AllCameras),
+        CameraRequestOutcome::ExitedWith(3)
+    );
+    assert_eq!(
+        run_camera_request(failed.as_ref(), &CameraPermissionRequest::AllCameras),
+        CameraRequestOutcome::Failed(ElevateError::Os("boom".to_owned()))
+    );
+}
+
+/// The cameras and the permission a fake read returns.
+fn fixed_reader() -> (Vec<SystemCamera>, CameraPermission) {
+    (vec![camera("a", "Webcam", true)], permission(&["a"]))
+}
+
+/// A permission change runs the runner with its arguments, then reads the cameras
+/// and the permission again. The runner and the reader are fakes.
+#[gpui::test]
+fn a_permission_change_runs_the_runner_and_then_reads_the_cameras_again(cx: &mut TestAppContext) {
+    let fake = FakeRunner::answering(Ok(ElevatedRun::Finished { exit_code: 0 }));
+    let runner: Arc<dyn ElevatedRunner> = fake.clone();
+    cx.update(|cx| {
+        let (commands, _) = tokio::sync::mpsc::unbounded_channel();
+        let state = cx.new(|_| {
+            AppState::new(Sources::in_memory(
+                Config::ephemeral(),
+                &AssetResolver::new(),
+                commands,
+            ))
+        });
+        AppState::set_global(state, cx);
+        AppState::update(cx, |state, _| {
+            state.set_camera_runner(runner);
+            state.set_camera_reader(fixed_reader);
+        });
+        AppState::request_camera_permission(cx, CameraPermissionRequest::Remove);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        *fake
+            .calls
+            .lock()
+            .expect("the fake runner lock is not poisoned"),
+        vec![vec!["camera-permission".to_owned(), "remove".to_owned()]]
+    );
+    cx.update(|cx| {
+        let state = AppState::try_read(cx).expect("the state is set");
+        assert_eq!(state.cameras(), [camera("a", "Webcam", true)].as_slice());
+        assert!(state.camera_access().is_given());
+    });
+}

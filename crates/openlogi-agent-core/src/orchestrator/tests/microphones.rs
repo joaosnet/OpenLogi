@@ -4,9 +4,10 @@ use openlogi_core::config::Config;
 use openlogi_hook::{Microphone, MicrophoneConnection, MicrophoneError, MuteState};
 use openlogi_ipc::NoticeKind;
 
-use crate::microphones::{MicrophoneMute, MicrophoneSystem, NoMuteMemory, ToggleOutcome};
+use crate::microphones::{MicrophoneMute, MicrophoneSystem, ToggleOutcome};
 use crate::observable::ObservableState;
 use crate::orchestrator::Orchestrator;
+use crate::remembered::NoRememberedIds;
 
 /// One connected, live microphone; `set_mute` always succeeds.
 struct OneMicrophone;
@@ -34,7 +35,7 @@ async fn an_installed_microphone_service_mutes_and_posts_the_notice() {
     let mut orch = Orchestrator::new(Config::default(), Arc::clone(&observable));
     orch.set_microphone_mute(Arc::new(MicrophoneMute::new(
         Arc::new(OneMicrophone),
-        Arc::new(NoMuteMemory::default()),
+        Arc::new(NoRememberedIds::default()),
         Arc::clone(&observable),
     )));
 

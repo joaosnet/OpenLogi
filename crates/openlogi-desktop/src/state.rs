@@ -104,6 +104,12 @@ pub(crate) use layout_switch::InputLayoutCatalog;
 mod microphones;
 #[cfg(target_os = "windows")]
 pub(crate) use microphones::{MicrophoneRow, MicrophoneStatus, microphone_rows};
+#[cfg(target_os = "windows")]
+mod system_cameras;
+#[cfg(target_os = "windows")]
+pub(crate) use settings::ChoiceStatus;
+#[cfg(target_os = "windows")]
+pub(crate) use system_cameras::{CameraPermissionRequest, CameraRow, CameraStatus, camera_rows};
 mod light;
 mod lighting;
 mod load;
@@ -228,6 +234,10 @@ pub struct AppState {
     /// The microphones Windows reported at the last read, for the Privacy page.
     #[cfg(target_os = "windows")]
     microphones: Vec<openlogi_hook::Microphone>,
+    /// The cameras and camera permission Windows reported at the last read, and
+    /// the seams the reads and the elevated permission change go through.
+    #[cfg(target_os = "windows")]
+    camera_catalog: system_cameras::CameraCatalog,
     /// Sender to the IPC client thread. The agent owns the hook and device I/O.
     ipc_commands: mpsc::UnboundedSender<crate::services::ipc::Command>,
     /// Camera-consent poll started by an in-app macOS prompt. The app-state
@@ -342,6 +352,8 @@ impl AppState {
             input_layouts: layout_switch::InputLayoutCatalog::default(),
             #[cfg(target_os = "windows")]
             microphones: Vec::new(),
+            #[cfg(target_os = "windows")]
+            camera_catalog: system_cameras::CameraCatalog::default(),
             disable_keys_reads: DisableKeysReads::default(),
             next_disable_keys_request_id: 0,
             ipc_commands,

@@ -103,6 +103,8 @@ pub(crate) fn action_icon_path(action: &Action) -> &'static str {
         Action::VolumeDown => "action-icons/volume-1.svg",
         Action::MuteVolume => "action-icons/volume-x.svg",
         Action::ToggleMicrophoneMute => "action-icons/mic-off.svg",
+        Action::ToggleCamera => "action-icons/video-off.svg",
+        Action::ToggleMicrophoneAndCamera => "action-icons/shield.svg",
         Action::CycleDpiPresets
         | Action::SetDpiPreset(_)
         | Action::TogglePrecisionMode

@@ -124,6 +124,10 @@ pub enum ActionRingIcon {
     Channel3,
     /// Crossed-out microphone glyph.
     MicOff,
+    /// Crossed-out video camera glyph.
+    VideoOff,
+    /// Shield glyph, for the combined microphone and camera action.
+    Shield,
 }
 
 impl ActionRingIcon {
@@ -192,11 +196,13 @@ impl ActionRingIcon {
             Self::Channel2 => "action-icons/square-2.svg",
             Self::Channel3 => "action-icons/square-3.svg",
             Self::MicOff => "action-icons/mic-off.svg",
+            Self::VideoOff => "action-icons/video-off.svg",
+            Self::Shield => "action-icons/shield.svg",
         }
     }
 
     /// Every icon offered by the Actions Ring editor.
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 60] = [
         Self::Pointer,
         Self::Mouse,
         Self::Copy,
@@ -255,6 +261,8 @@ impl ActionRingIcon {
         Self::Channel2,
         Self::Channel3,
         Self::MicOff,
+        Self::VideoOff,
+        Self::Shield,
     ];
 
     /// Stable catalog key used as this icon's accessible label.
@@ -317,6 +325,8 @@ impl ActionRingIcon {
             Self::Channel2 => "actions.easy_switch_channel_2",
             Self::Channel3 => "actions.easy_switch_channel_3",
             Self::MicOff => "actions.mute_microphone",
+            Self::VideoOff => "actions.turn_off_camera",
+            Self::Shield => "actions.turn_off_microphone_and_camera",
         }
     }
 }

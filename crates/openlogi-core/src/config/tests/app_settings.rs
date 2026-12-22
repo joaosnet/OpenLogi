@@ -332,6 +332,8 @@ fn privacy_full_value_roundtrips() {
                 name: "Headset".to_owned(),
             },
         ],
+        cameras: CameraTargets::All,
+        chosen_cameras: Vec::new(),
         notices: false,
         keep_notice: true,
         keep_after_restart: false,
@@ -346,4 +348,48 @@ fn privacy_full_value_roundtrips() {
     cfg.app_settings.privacy.microphones = MicrophoneTargets::SystemDefault;
     let body = toml::to_string_pretty(&cfg).expect("serialize");
     assert!(body.contains("microphones = \"system_default\""), "{body}");
+}
+
+#[test]
+fn privacy_cameras_default_to_all_and_roundtrip_with_chosen_cameras() {
+    let defaults = PrivacySettings::default();
+    assert_eq!(defaults.cameras, CameraTargets::All);
+    assert!(defaults.chosen_cameras.is_empty());
+
+    let mut cfg = Config::default();
+    cfg.app_settings.privacy = PrivacySettings {
+        cameras: CameraTargets::Chosen,
+        chosen_cameras: vec![ChosenCamera {
+            id: r"USB\VID_0BDA&PID_5522&MI_00\6&19F9F46E&0&0000".to_owned(),
+            name: "Integrated Camera".to_owned(),
+        }],
+        ..PrivacySettings::default()
+    };
+    let body = toml::to_string_pretty(&cfg).expect("serialize");
+    assert!(body.contains("cameras = \"chosen\""), "{body}");
+    assert_eq!(
+        write_and_read(&cfg).app_settings.privacy,
+        cfg.app_settings.privacy
+    );
+}
+
+#[test]
+fn privacy_predating_the_camera_fields_loads_with_the_defaults() {
+    let old: Config = toml::from_str(
+        r#"
+            schema_version = 11
+            [app_settings.privacy]
+            microphones = "chosen"
+            chosen_microphones = [{ id = "mic-one", name = "Desk mic" }]
+            notices = false
+        "#,
+    )
+    .expect("a privacy table predating the camera fields loads");
+    assert_eq!(
+        old.app_settings.privacy.microphones,
+        MicrophoneTargets::Chosen
+    );
+    assert_eq!(old.app_settings.privacy.cameras, CameraTargets::All);
+    assert!(old.app_settings.privacy.chosen_cameras.is_empty());
+    assert!(!old.app_settings.privacy.notices);
 }

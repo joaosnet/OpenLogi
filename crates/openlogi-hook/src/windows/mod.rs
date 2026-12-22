@@ -9,6 +9,12 @@ mod scroll_direction;
 mod worker;
 
 #[cfg(target_os = "windows")]
+pub(crate) mod camera_devices;
+#[cfg(target_os = "windows")]
+pub(crate) mod camera_tasks;
+#[cfg(target_os = "windows")]
+pub(crate) mod elevate;
+#[cfg(target_os = "windows")]
 pub(crate) mod foreground;
 #[cfg(target_os = "windows")]
 mod hook;
@@ -18,6 +24,8 @@ pub(crate) mod input_layout;
 pub(crate) mod microphone;
 #[cfg(target_os = "windows")]
 pub(crate) mod session;
+#[cfg(target_os = "windows")]
+pub(crate) mod task_registration;
 
 #[cfg(target_os = "windows")]
 pub(crate) mod pointer;

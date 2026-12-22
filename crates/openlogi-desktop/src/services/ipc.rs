@@ -61,7 +61,7 @@ mod link;
 mod reflex;
 mod request;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) use launch::agent_binary_path;
 pub use launch::mark_suite_quitting;
 use launch::spawn_agent;

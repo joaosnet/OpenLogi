@@ -19,6 +19,8 @@
 mod activity_macos;
 mod autostart;
 mod binary_watch;
+#[cfg(target_os = "windows")]
+mod camera_permission;
 mod elevation;
 #[cfg(target_os = "macos")]
 mod input_monitoring;
@@ -60,6 +62,10 @@ fn main() {
     #[cfg(target_os = "macos")]
     if input_monitoring::answer_probe_if_asked() {
         return;
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(code) = camera_permission::answer_if_asked() {
+        std::process::exit(code);
     }
     logging::init();
 

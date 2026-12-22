@@ -43,6 +43,7 @@ use tokio::sync::watch;
 use tracing::{debug, info, warn};
 
 use crate::action_ring::ActionRingSessionSpec;
+use crate::cameras::{CameraSwitch, NoCameras, Patience};
 use crate::capture_plan::{
     CapturePublication, PlanDevice, SharedCapturePlans, buttons_unlike_focus,
     hidpp_side_gesture_maps_for, plan_for_device, shift_bindings_for,
@@ -53,11 +54,12 @@ use crate::hardware::{
     show_precision_led, write_pointer_speed_in_background,
 };
 use crate::layout_switch::{LayoutNotice, LayoutSwitcher, LayoutWatch, NoLayoutSwitcher};
-use crate::microphones::{MicrophoneMute, NoMicrophones, NoMuteMemory};
+use crate::microphones::{MicrophoneMute, NoMicrophones};
 use crate::notices::LowBatteryWatch;
 use crate::observable::ObservableState;
 use crate::pointer_speed::{AppWrite, ReloadChange, SavedSpeed, SpeedMouse, SpeedWrite};
 use crate::receiver_access::ReceiverAccess;
+use crate::remembered::NoRememberedIds;
 use crate::runtime::hook::{HookMaps, SharedHookMaps};
 use crate::runtime::scroll::ScrollPreferences;
 use crate::runtime::{PageTurn, PointerSelection};
@@ -776,6 +778,9 @@ pub struct Orchestrator {
     /// Microphone mute: nothing until the agent installs the real one with
     /// [`Self::set_microphone_mute`].
     microphones: Arc<MicrophoneMute>,
+    /// Camera power: nothing until the agent installs the real one with
+    /// [`Self::set_camera_switch`].
+    cameras: Arc<CameraSwitch>,
 }
 
 /// The microphone service an orchestrator starts with: it knows no microphones
@@ -783,8 +788,19 @@ pub struct Orchestrator {
 fn idle_microphones(observable: &Arc<ObservableState>) -> Arc<MicrophoneMute> {
     Arc::new(MicrophoneMute::new(
         Arc::new(NoMicrophones),
-        Arc::new(NoMuteMemory::default()),
+        Arc::new(NoRememberedIds::default()),
         Arc::clone(observable),
+    ))
+}
+
+/// The camera service an orchestrator starts with: it knows no cameras until
+/// the agent installs the real one.
+fn idle_cameras(observable: &Arc<ObservableState>) -> Arc<CameraSwitch> {
+    Arc::new(CameraSwitch::new(
+        Arc::new(NoCameras),
+        Arc::new(NoRememberedIds::default()),
+        Arc::clone(observable),
+        Patience::default(),
     ))
 }
 
@@ -994,6 +1010,7 @@ impl Orchestrator {
             watched_lights_tx,
             shared,
             microphones: idle_microphones(&observable),
+            cameras: idle_cameras(&observable),
             observable,
             low_battery: LowBatteryWatch::default(),
             layout_switcher: Arc::new(NoLayoutSwitcher),
@@ -1030,8 +1047,36 @@ impl Orchestrator {
         Arc::clone(&self.microphones)
     }
 
-    /// Hand the microphone service the current privacy settings and language.
+    /// Install the operating system's camera side. Until this is called, the
+    /// camera action finds no cameras.
+    pub fn set_camera_switch(&mut self, service: Arc<CameraSwitch>) {
+        service.configure(
+            self.config.app_settings.privacy.clone(),
+            self.config.app_settings.language.clone(),
+        );
+        self.cameras = service;
+    }
+
+    /// The camera service, shared so the action runs off the orchestrator lock.
+    #[must_use]
+    pub fn camera_switch(&self) -> Arc<CameraSwitch> {
+        Arc::clone(&self.cameras)
+    }
+
+    /// The observable state, shared so a blocking action posts its notice off the
+    /// orchestrator lock.
+    #[must_use]
+    pub fn observable_state(&self) -> Arc<ObservableState> {
+        Arc::clone(&self.observable)
+    }
+
+    /// Hand the microphone and camera services the current privacy settings and
+    /// language.
     fn configure_microphones(&self) {
+        self.cameras.configure(
+            self.config.app_settings.privacy.clone(),
+            self.config.app_settings.language.clone(),
+        );
         self.microphones.configure(
             self.config.app_settings.privacy.clone(),
             self.config.app_settings.language.clone(),

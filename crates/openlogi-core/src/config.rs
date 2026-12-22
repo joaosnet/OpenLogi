@@ -59,7 +59,9 @@ pub use layout_switch::{
     ParseInputLayoutError,
 };
 pub use leftover::{Leftover, LeftoverFold, LeftoverWinner, NotALeftover};
-pub use privacy::{ChosenMicrophone, MicrophoneTargets, PrivacySettings};
+pub use privacy::{
+    CameraTargets, ChosenCamera, ChosenMicrophone, MicrophoneTargets, PrivacySettings,
+};
 pub use revision::ConfigRevision;
 pub use settings::LightSettings;
 pub use settings::{

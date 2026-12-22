@@ -73,6 +73,8 @@ mod report_rate;
 mod sidetone;
 mod smartshift;
 mod smooth_wheel;
+#[cfg(target_os = "windows")]
+pub(crate) mod system_cameras;
 mod transient_identity;
 mod wheel_hold;
 mod wheel_resolution;

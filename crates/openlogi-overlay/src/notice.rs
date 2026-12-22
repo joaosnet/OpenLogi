@@ -19,7 +19,10 @@ use gpui::{
     prelude::FluentBuilder as _, px, size, svg,
 };
 use openlogi_ipc::{Notice, NoticeKind};
-use openlogi_ui::action_icons::{LOCK_KEY_ICON, LOW_BATTERY_ICON, MIC_ICON, MIC_OFF_ICON};
+use openlogi_ui::action_icons::{
+    CAMERA_OFF_ICON, CAMERA_ON_ICON, LOCK_KEY_ICON, LOW_BATTERY_ICON, MIC_ICON, MIC_OFF_ICON,
+    PRIVACY_ICON,
+};
 use openlogi_ui::color::neutral;
 use tracing::warn;
 
@@ -203,6 +206,58 @@ pub(crate) fn notice_text(kind: &NoticeKind) -> NoticeText {
             device: microphones.join(", ").into(),
             charge: None,
         },
+        NoticeKind::CamerasOff { cameras } => NoticeText {
+            title: rust_i18n::t!("overlay.camera_off").into_owned().into(),
+            device: cameras.join(", ").into(),
+            charge: None,
+        },
+        NoticeKind::CamerasOn { cameras } => NoticeText {
+            title: rust_i18n::t!("overlay.camera_on").into_owned().into(),
+            device: cameras.join(", ").into(),
+            charge: None,
+        },
+        NoticeKind::CameraNotOff { cameras } => NoticeText {
+            title: rust_i18n::t!("overlay.camera_not_off").into_owned().into(),
+            device: cameras.join(", ").into(),
+            charge: None,
+        },
+        NoticeKind::CameraNotOn { cameras } => NoticeText {
+            title: rust_i18n::t!("overlay.camera_not_on").into_owned().into(),
+            device: cameras.join(", ").into(),
+            charge: None,
+        },
+        NoticeKind::MicrophonesAndCamerasOff {
+            microphones,
+            cameras,
+        } => NoticeText {
+            title: rust_i18n::t!("overlay.microphone_and_camera_off")
+                .into_owned()
+                .into(),
+            device: microphones
+                .iter()
+                .chain(cameras)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+                .into(),
+            charge: None,
+        },
+        NoticeKind::MicrophonesAndCamerasOn {
+            microphones,
+            cameras,
+        } => NoticeText {
+            title: rust_i18n::t!("overlay.microphone_and_camera_on")
+                .into_owned()
+                .into(),
+            device: microphones
+                .iter()
+                .chain(cameras)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+                .into(),
+            charge: None,
+        },
     }
 }
 
@@ -213,6 +268,12 @@ fn notice_icon(kind: &NoticeKind) -> (&'static str, Hsla) {
         NoticeKind::LayoutSwitched { .. } => (LOCK_KEY_ICON, DETAIL),
         NoticeKind::MicrophonesMuted { .. } => (MIC_OFF_ICON, DETAIL),
         NoticeKind::MicrophonesLive { .. } => (MIC_ICON, DETAIL),
+        NoticeKind::CamerasOff { .. } => (CAMERA_OFF_ICON, DETAIL),
+        NoticeKind::CamerasOn { .. } => (CAMERA_ON_ICON, DETAIL),
+        NoticeKind::CameraNotOff { .. } => (CAMERA_OFF_ICON, WARNING),
+        NoticeKind::CameraNotOn { .. } => (CAMERA_ON_ICON, WARNING),
+        NoticeKind::MicrophonesAndCamerasOff { .. }
+        | NoticeKind::MicrophonesAndCamerasOn { .. } => (PRIVACY_ICON, DETAIL),
     }
 }
 

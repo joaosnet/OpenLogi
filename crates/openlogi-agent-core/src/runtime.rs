@@ -100,6 +100,11 @@ pub enum ActionRequest {
     },
     /// Mute or unmute the microphones ([`Action::ToggleMicrophoneMute`]).
     ToggleMicrophones,
+    /// Turn the physical cameras off, or back on ([`Action::ToggleCamera`]).
+    ToggleCameras,
+    /// Mute or unmute the microphones and turn the cameras off or on as one
+    /// action ([`Action::ToggleMicrophoneAndCamera`]).
+    ToggleMicrophonesAndCameras,
 }
 
 /// Application identity captured with a physical press and retained through
@@ -264,6 +269,8 @@ fn agent_request(action: &Action, device_key: Option<&str>) -> Option<ActionRequ
     match action {
         Action::ShowActionsRing => Some(ActionRequest::ShowActionsRing { device_key }),
         Action::ToggleMicrophoneMute => Some(ActionRequest::ToggleMicrophones),
+        Action::ToggleCamera => Some(ActionRequest::ToggleCameras),
+        Action::ToggleMicrophoneAndCamera => Some(ActionRequest::ToggleMicrophonesAndCameras),
         Action::PreviousKeypadPage => Some(ActionRequest::TurnKeypadPage {
             device_key,
             turn: PageTurn::Previous,
@@ -1271,6 +1278,23 @@ mod tests {
             agent_request(&Action::ToggleMicrophoneMute, None),
             Some(ActionRequest::ToggleMicrophones),
             "the microphones are not per device"
+        );
+    }
+
+    #[test]
+    fn the_camera_actions_are_agent_requests() {
+        assert_eq!(
+            agent_request(&Action::ToggleCamera, Some("mouse")),
+            Some(ActionRequest::ToggleCameras)
+        );
+        assert_eq!(
+            agent_request(&Action::ToggleCamera, None),
+            Some(ActionRequest::ToggleCameras),
+            "the cameras are not per device"
+        );
+        assert_eq!(
+            agent_request(&Action::ToggleMicrophoneAndCamera, None),
+            Some(ActionRequest::ToggleMicrophonesAndCameras)
         );
     }
 

@@ -12,6 +12,7 @@
 
 pub mod action_ring;
 pub mod backlight_overlay;
+pub mod cameras;
 pub mod capture_plan;
 mod dpi;
 pub mod event_monitor;
@@ -24,7 +25,9 @@ pub mod notices;
 pub mod observable;
 pub mod orchestrator;
 pub mod pointer_speed;
+pub mod privacy;
 pub mod receiver_access;
+pub mod remembered;
 pub mod runtime;
 #[cfg(test)]
 mod test_support;

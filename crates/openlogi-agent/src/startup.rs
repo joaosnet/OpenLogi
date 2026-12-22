@@ -12,15 +12,17 @@ use futures::stream::{self, Stream};
 
 use openlogi_agent_core::action_ring::ActionRingManager;
 use openlogi_agent_core::backlight_overlay::BacklightOverlayManager;
+#[cfg(target_os = "windows")]
+use openlogi_agent_core::cameras::{CameraSwitch, Patience, SystemCameras};
 use openlogi_agent_core::event_monitor::EventMonitor;
 #[cfg(target_os = "windows")]
 use openlogi_agent_core::layout_switch::SystemLayoutSwitcher;
 #[cfg(target_os = "windows")]
-use openlogi_agent_core::microphones::{
-    FileMuteMemory, MicrophoneMute, MuteMemory, NoMuteMemory, SystemMicrophones,
-};
+use openlogi_agent_core::microphones::{MicrophoneMute, SystemMicrophones};
 use openlogi_agent_core::observable::ObservableState;
 use openlogi_agent_core::orchestrator::{Orchestrator, SharedHandles};
+#[cfg(target_os = "windows")]
+use openlogi_agent_core::remembered::{FileRememberedIds, NoRememberedIds, RememberedIds};
 use openlogi_agent_core::runtime::scroll::{ScrollInputHandle, ScrollRuntime};
 use openlogi_agent_core::runtime::{ActionDispatcher, ActionRequest, ActionRuntime};
 use openlogi_agent_core::watchers::shutdown::{StopOutcome, WatcherHandle};
@@ -73,9 +75,11 @@ pub(crate) async fn bootstrap(config: Config, shutdown: ShutdownRequestSender) -
     let orchestrator = with_system_layouts(orchestrator, &observable);
     #[cfg(target_os = "windows")]
     let orchestrator = with_system_microphones(orchestrator, &observable);
+    #[cfg(target_os = "windows")]
+    let orchestrator = with_system_cameras(orchestrator, &observable);
     let orchestrator = Arc::new(Mutex::new(orchestrator));
     #[cfg(target_os = "windows")]
-    start_microphones(&orchestrator).await;
+    start_microphones_and_cameras(&orchestrator).await;
     let shared = orchestrator.lock().await.shared();
     let inputs = InputServices::start(&shared)?;
     let backlight_overlay = BacklightOverlayManager::default();
@@ -411,11 +415,11 @@ fn with_system_microphones(
     mut orchestrator: Orchestrator,
     observable: &Arc<ObservableState>,
 ) -> Orchestrator {
-    let memory: Arc<dyn MuteMemory> = match state_dir() {
-        Ok(dir) => Arc::new(FileMuteMemory::new(dir.join("muted-microphones.txt"))),
+    let memory: Arc<dyn RememberedIds> = match state_dir() {
+        Ok(dir) => Arc::new(FileRememberedIds::new(dir.join("muted-microphones.txt"))),
         Err(error) => {
             warn!(%error, "no state directory: muted microphones are remembered for this run only");
-            Arc::new(NoMuteMemory::default())
+            Arc::new(NoRememberedIds::default())
         }
     };
     orchestrator.set_microphone_mute(Arc::new(MicrophoneMute::new(
@@ -426,23 +430,55 @@ fn with_system_microphones(
     orchestrator
 }
 
-/// Starts the agent-start microphone step and the watcher that clears a held
-/// notice once the microphones go live, in one detached task. Core Audio can
-/// stall on a bad driver, so agent start never waits for it: this returns as
-/// soon as the service is taken out of the orchestrator.
+/// Install the real Windows camera side. The turned-off-camera memory lives in
+/// the agent's state directory, so a restart can turn back on what OpenLogi
+/// turned off.
 #[cfg(target_os = "windows")]
-async fn start_microphones(orchestrator: &Mutex<Orchestrator>) {
-    let service = orchestrator.lock().await.microphone_mute();
+fn with_system_cameras(
+    mut orchestrator: Orchestrator,
+    observable: &Arc<ObservableState>,
+) -> Orchestrator {
+    let memory: Arc<dyn RememberedIds> = match state_dir() {
+        Ok(dir) => Arc::new(FileRememberedIds::new(dir.join("cameras-off.txt"))),
+        Err(error) => {
+            warn!(%error, "no state directory: turned-off cameras are remembered for this run only");
+            Arc::new(NoRememberedIds::default())
+        }
+    };
+    orchestrator.set_camera_switch(Arc::new(CameraSwitch::new(
+        Arc::new(SystemCameras),
+        memory,
+        Arc::clone(observable),
+        Patience::default(),
+    )));
+    orchestrator
+}
+
+/// Starts the agent-start step of the microphones and the cameras, and the
+/// watchers that clear a held notice once they go back to normal, in one
+/// detached task. Core Audio and the camera stack can stall on a bad driver, so
+/// agent start never waits for them: this returns as soon as the services are
+/// taken out of the orchestrator. The logon-session marker is read once and
+/// given to both.
+#[cfg(target_os = "windows")]
+async fn start_microphones_and_cameras(orchestrator: &Mutex<Orchestrator>) {
+    let (microphones, cameras) = {
+        let orchestrator = orchestrator.lock().await;
+        (orchestrator.microphone_mute(), orchestrator.camera_switch())
+    };
     tokio::spawn(async move {
-        let starting = Arc::clone(&service);
+        let starting = (Arc::clone(&microphones), Arc::clone(&cameras));
         let started = tokio::task::spawn_blocking(move || {
-            starting.session_started(openlogi_hook::mark_logon_session());
+            let session = openlogi_hook::mark_logon_session();
+            starting.0.session_started(session);
+            starting.1.session_started(session);
         })
         .await;
         if let Err(error) = started {
-            warn!(%error, "the microphone start step failed");
+            warn!(%error, "the microphone and camera start step failed");
         }
-        service.watch_held().await;
+        tokio::spawn(Arc::clone(&cameras).watch_held());
+        microphones.watch_held().await;
     });
 }
 

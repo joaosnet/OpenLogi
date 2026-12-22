@@ -398,6 +398,14 @@ impl Armed {
                             }
                         });
                     }
+                    ActionRequest::ToggleCameras => {
+                        running.spawn_privacy_press(PrivacyPress::Cameras).await;
+                    }
+                    ActionRequest::ToggleMicrophonesAndCameras => {
+                        running
+                            .spawn_privacy_press(PrivacyPress::MicrophonesAndCameras)
+                            .await;
+                    }
                 },
                 Ok(()) = ring.changed() => {
                     running.apply_held_pointer().await;
@@ -416,7 +424,48 @@ impl Armed {
     }
 }
 
+/// Which privacy press the agent is handling: the cameras alone, or the
+/// microphones and the cameras together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrivacyPress {
+    /// Toggle the cameras only.
+    Cameras,
+    /// Toggle the microphones and the cameras together.
+    MicrophonesAndCameras,
+}
+
 impl Running {
+    /// Starts a privacy press off the select loop: camera changes wait on the
+    /// operating system.
+    async fn spawn_privacy_press(&self, press: PrivacyPress) {
+        let (microphones, cameras, observable) = {
+            let orchestrator = self.orchestrator.lock().await;
+            (
+                orchestrator.microphone_mute(),
+                orchestrator.camera_switch(),
+                orchestrator.observable_state(),
+            )
+        };
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(move || match press {
+                PrivacyPress::Cameras => {
+                    cameras.toggle();
+                }
+                PrivacyPress::MicrophonesAndCameras => {
+                    openlogi_agent_core::privacy::toggle_microphones_and_cameras(
+                        &microphones,
+                        &cameras,
+                        &observable,
+                    );
+                }
+            })
+            .await;
+            if let Err(error) = result {
+                warn!(%error, "privacy action task failed");
+            }
+        });
+    }
+
     /// Retire a terminal hook worker and publish that input capture is no
     /// longer installed. The native callbacks have already been cleared, so
     /// the interval before this check remains pass-through rather than

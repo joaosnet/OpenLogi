@@ -199,7 +199,10 @@ pub use succession::Identity;
 ///      `NoticeKind::LayoutSwitched` appended — the agent switched the Windows
 ///      input layout for a keyboard's connect or disconnect.
 ///      `NoticeKind::{MicrophonesMuted, MicrophonesLive}` appended — the agent
-///      muted or unmuted the microphones.
+///      muted or unmuted the microphones. `NoticeKind::{CamerasOff, CamerasOn,
+///      CameraNotOff, CameraNotOn, MicrophonesAndCamerasOff,
+///      MicrophonesAndCamerasOn}` appended after them — the agent turned the
+///      cameras off or on, alone or with the microphones.
 pub const PROTOCOL_VERSION: u32 = 46;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -935,6 +938,42 @@ pub enum NoticeKind {
     MicrophonesLive {
         /// The display names of the microphones that are live again.
         microphones: Vec<String>,
+    },
+    /// The agent turned the cameras off; `cameras` names the devices.
+    CamerasOff {
+        /// The display names of the cameras that were turned off.
+        cameras: Vec<String>,
+    },
+    /// The agent turned the cameras back on; `cameras` names the devices.
+    CamerasOn {
+        /// The display names of the cameras that are on again.
+        cameras: Vec<String>,
+    },
+    /// The agent could not turn a camera off; `cameras` names the devices
+    /// that stayed on.
+    CameraNotOff {
+        /// The display names of the cameras that did not turn off.
+        cameras: Vec<String>,
+    },
+    /// The agent could not turn a camera back on; `cameras` names the
+    /// devices that stayed off.
+    CameraNotOn {
+        /// The display names of the cameras that did not turn on.
+        cameras: Vec<String>,
+    },
+    /// The agent turned the microphones and the cameras off together.
+    MicrophonesAndCamerasOff {
+        /// The display names of the microphones that were muted.
+        microphones: Vec<String>,
+        /// The display names of the cameras that were turned off.
+        cameras: Vec<String>,
+    },
+    /// The agent turned the microphones and the cameras back on together.
+    MicrophonesAndCamerasOn {
+        /// The display names of the microphones that are live again.
+        microphones: Vec<String>,
+        /// The display names of the cameras that are on again.
+        cameras: Vec<String>,
     },
 }
 

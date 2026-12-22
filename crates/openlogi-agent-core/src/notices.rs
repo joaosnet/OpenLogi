@@ -30,6 +30,11 @@ const RECHARGED_PERCENT: u8 = 30;
 pub enum NoticeSlot {
     /// The microphone mute notice, held while the microphones are muted.
     Microphones,
+    /// The camera notice, held while the cameras are off.
+    Cameras,
+    /// The combined microphone and camera notice. Only timed notices go in
+    /// this slot: it is not held while the devices stay off.
+    Privacy,
 }
 
 /// How long a slot's notice stays.

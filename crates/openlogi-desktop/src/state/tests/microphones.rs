@@ -7,7 +7,7 @@ use openlogi_hook::{Microphone, MicrophoneConnection, MuteState};
 
 use crate::services::assets::AssetResolver;
 use crate::state::{
-    AppState, MicrophoneRow, MicrophoneStatus, Sources, StateEvent, microphone_rows,
+    AppState, ChoiceStatus, MicrophoneRow, MicrophoneStatus, Sources, StateEvent, microphone_rows,
 };
 
 fn microphone(id: &str, name: &str) -> Microphone {
@@ -73,11 +73,11 @@ fn choosing_a_microphone_adds_it_once_and_unchoosing_removes_it() {
     let mut state = state();
 
     assert_eq!(
-        state.commit_microphone_chosen(&chosen("a", "Desk"), true),
+        state.commit_microphone_chosen(&chosen("a", "Desk"), ChoiceStatus::Chosen),
         [StateEvent::SettingsChanged]
     );
     assert_eq!(
-        state.commit_microphone_chosen(&chosen("a", "Desk"), true),
+        state.commit_microphone_chosen(&chosen("a", "Desk"), ChoiceStatus::Chosen),
         [StateEvent::SettingsChanged]
     );
     assert_eq!(
@@ -86,12 +86,12 @@ fn choosing_a_microphone_adds_it_once_and_unchoosing_removes_it() {
     );
 
     assert_eq!(
-        state.commit_microphone_chosen(&chosen("a", "Desk"), false),
+        state.commit_microphone_chosen(&chosen("a", "Desk"), ChoiceStatus::NotChosen),
         [StateEvent::SettingsChanged]
     );
     assert!(state.app_settings().privacy.chosen_microphones.is_empty());
     assert_eq!(
-        state.commit_microphone_chosen(&chosen("a", "Desk"), false),
+        state.commit_microphone_chosen(&chosen("a", "Desk"), ChoiceStatus::NotChosen),
         [StateEvent::SettingsChanged]
     );
     assert!(state.app_settings().privacy.chosen_microphones.is_empty());
@@ -102,11 +102,11 @@ fn choosing_an_id_again_refreshes_its_stored_name() {
     let mut state = state();
 
     assert_eq!(
-        state.commit_microphone_chosen(&chosen("a", "Old name"), true),
+        state.commit_microphone_chosen(&chosen("a", "Old name"), ChoiceStatus::Chosen),
         [StateEvent::SettingsChanged]
     );
     assert_eq!(
-        state.commit_microphone_chosen(&chosen("a", "New name"), true),
+        state.commit_microphone_chosen(&chosen("a", "New name"), ChoiceStatus::Chosen),
         [StateEvent::SettingsChanged]
     );
 

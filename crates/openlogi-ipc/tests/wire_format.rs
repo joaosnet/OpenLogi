@@ -486,6 +486,77 @@ fn notices() {
     );
 }
 
+/// The camera and combined notices, appended after the microphone kinds.
+#[test]
+fn camera_notices() {
+    assert_wire(
+        &NoticeObservation {
+            generation: 6,
+            notices: vec![Notice {
+                id: 6,
+                kind: NoticeKind::CamerasOff {
+                    cameras: vec!["Cam".into()],
+                },
+            }],
+            language: None,
+        },
+        "06010604010343616d00",
+    );
+    assert_wire(
+        &NoticeObservation {
+            generation: 7,
+            notices: vec![Notice {
+                id: 7,
+                kind: NoticeKind::CamerasOn {
+                    cameras: vec!["Cam".into()],
+                },
+            }],
+            language: None,
+        },
+        "07010705010343616d00",
+    );
+    assert_wire(
+        &NoticeObservation {
+            generation: 8,
+            notices: vec![Notice {
+                id: 8,
+                kind: NoticeKind::CameraNotOff {
+                    cameras: vec!["Cam".into()],
+                },
+            }],
+            language: None,
+        },
+        "08010806010343616d00",
+    );
+    assert_wire(
+        &NoticeObservation {
+            generation: 9,
+            notices: vec![Notice {
+                id: 9,
+                kind: NoticeKind::CameraNotOn {
+                    cameras: vec!["Cam".into()],
+                },
+            }],
+            language: None,
+        },
+        "09010907010343616d00",
+    );
+    assert_wire(
+        &NoticeObservation {
+            generation: 10,
+            notices: vec![Notice {
+                id: 10,
+                kind: NoticeKind::MicrophonesAndCamerasOff {
+                    microphones: vec!["Mic".into()],
+                    cameras: vec!["Cam".into()],
+                },
+            }],
+            language: None,
+        },
+        "0a010a0801034d6963010343616d00",
+    );
+}
+
 /// The overlay long-polls the lock-key indicator by generation; it carries
 /// the key that changed, whether it is now on, and the configured locale.
 #[test]

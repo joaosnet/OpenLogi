@@ -153,6 +153,41 @@ fn microphone_mute_is_not_offered_in_the_catalog_off_windows() {
 }
 
 #[test]
+#[cfg(target_os = "windows")]
+fn camera_actions_are_offered_in_the_catalog_on_windows() {
+    assert!(Action::catalog().contains(&Action::ToggleCamera));
+    assert!(Action::catalog().contains(&Action::ToggleMicrophoneAndCamera));
+}
+
+#[test]
+#[cfg(not(target_os = "windows"))]
+fn camera_actions_are_not_offered_in_the_catalog_off_windows() {
+    assert!(!Action::catalog().contains(&Action::ToggleCamera));
+    assert!(!Action::catalog().contains(&Action::ToggleMicrophoneAndCamera));
+}
+
+#[test]
+fn camera_actions_are_agent_side_and_keep_their_labels() {
+    assert_eq!(Action::ToggleCamera.label(), "Turn Off Camera");
+    assert_eq!(
+        Action::ToggleMicrophoneAndCamera.label(),
+        "Turn Off Microphone and Camera"
+    );
+    assert_eq!(
+        Action::ToggleCamera.translation_key(),
+        Some("actions.turn_off_camera")
+    );
+    assert_eq!(
+        ActionRingIcon::for_action(&Action::ToggleCamera),
+        ActionRingIcon::VideoOff
+    );
+    assert_eq!(
+        ActionRingIcon::for_action(&Action::ToggleMicrophoneAndCamera),
+        ActionRingIcon::Shield
+    );
+}
+
+#[test]
 fn power_user_actions_roundtrip_toml() {
     for action in [
         Action::TypeText("hello".into()),
@@ -503,6 +538,8 @@ fn persisted_action_variant_names_are_stable() {
         "ShowDesktop",
         "Sleep",
         "TapKeyHoldingModifiers",
+        "ToggleCamera",
+        "ToggleMicrophoneAndCamera",
         "ToggleMicrophoneMute",
         "TogglePrecisionMode",
         "ToggleSmartShift",

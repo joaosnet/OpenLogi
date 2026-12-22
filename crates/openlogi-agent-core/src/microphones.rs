@@ -7,8 +7,6 @@
 //! Windows.
 
 use std::collections::BTreeSet;
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -22,6 +20,8 @@ use tracing::{info, warn};
 
 use crate::notices::{NoticeLife, NoticeSlot};
 use crate::observable::ObservableState;
+use crate::privacy::Voice;
+use crate::remembered::RememberedIds;
 
 /// How often a held notice is checked against the operating system.
 const HELD_CHECK_INTERVAL: Duration = Duration::from_secs(2);
@@ -62,92 +62,6 @@ impl MicrophoneSystem for SystemMicrophones {
     fn set_mute(&self, id: &str, state: MuteState) -> Result<(), MicrophoneError> {
         set_microphone_mute(id, state)
     }
-}
-
-/// Remembers which microphones OpenLogi itself muted, across agent restarts.
-pub trait MuteMemory: Send + Sync {
-    /// The remembered endpoint ids. Empty when nothing is remembered.
-    fn load(&self) -> BTreeSet<String>;
-    /// Replace the remembered endpoint ids.
-    fn save(&self, ids: &BTreeSet<String>);
-}
-
-/// Remembers in memory only: lost when the agent exits.
-#[derive(Debug, Default)]
-pub struct NoMuteMemory {
-    ids: Mutex<BTreeSet<String>>,
-}
-
-impl MuteMemory for NoMuteMemory {
-    fn load(&self) -> BTreeSet<String> {
-        self.ids
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn save(&self, ids: &BTreeSet<String>) {
-        self.ids
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone_from(ids);
-    }
-}
-
-/// Remembers in a plain UTF-8 file, one endpoint id per line.
-#[derive(Debug)]
-pub struct FileMuteMemory {
-    path: PathBuf,
-}
-
-impl FileMuteMemory {
-    /// A memory kept in the file at `path`.
-    #[must_use]
-    pub fn new(path: PathBuf) -> Self {
-        Self { path }
-    }
-}
-
-impl MuteMemory for FileMuteMemory {
-    /// A missing or unreadable file is an empty memory.
-    fn load(&self) -> BTreeSet<String> {
-        match std::fs::read_to_string(&self.path) {
-            Ok(text) => text
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect(),
-            Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    warn!(path = %self.path.display(), %error, "could not read the muted microphones");
-                }
-                BTreeSet::new()
-            }
-        }
-    }
-
-    fn save(&self, ids: &BTreeSet<String>) {
-        if let Err(error) = write_atomically(&self.path, ids) {
-            warn!(path = %self.path.display(), %error, "could not save the muted microphones");
-        }
-    }
-}
-
-/// Writes the ids to a temporary file beside `path`, then renames it over `path`,
-/// so a crash never leaves a half-written memory.
-fn write_atomically(path: &Path, ids: &BTreeSet<String>) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut text = String::new();
-    for id in ids {
-        text.push_str(id);
-        text.push('\n');
-    }
-    let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, text)?;
-    std::fs::rename(&temporary, path)
 }
 
 /// The connected microphones the settings select, in the order `all` lists them.
@@ -212,7 +126,7 @@ struct Snapshot {
 /// shows the notice, and a held notice follows the microphones.
 pub struct MicrophoneMute {
     system: Arc<dyn MicrophoneSystem>,
-    memory: Arc<dyn MuteMemory>,
+    memory: Arc<dyn RememberedIds>,
     observable: Arc<ObservableState>,
     snapshot: Mutex<Snapshot>,
     /// Serialises the blocking operations, so two presses never interleave.
@@ -226,7 +140,7 @@ impl MicrophoneMute {
     #[must_use]
     pub fn new(
         system: Arc<dyn MicrophoneSystem>,
-        memory: Arc<dyn MuteMemory>,
+        memory: Arc<dyn RememberedIds>,
         observable: Arc<ObservableState>,
     ) -> Self {
         Self {
@@ -252,9 +166,43 @@ impl MicrophoneMute {
         }
     }
 
+    /// The state the selected microphones are in, for the combined action:
+    /// `None` when no connected microphone matches the settings. Blocking.
+    #[must_use]
+    pub fn condition(&self) -> Option<MuteState> {
+        let snapshot = self.snapshot_copy();
+        let all = self.system.list();
+        let targets = targets(&snapshot.privacy, &all);
+        (!targets.is_empty()).then(|| overall(&targets))
+    }
+
+    /// The names of the connected microphones the settings select. Blocking.
+    #[must_use]
+    pub fn target_names(&self) -> Vec<String> {
+        let snapshot = self.snapshot_copy();
+        let all = self.system.list();
+        targets(&snapshot.privacy, &all)
+            .iter()
+            .map(|microphone| microphone.name.clone())
+            .collect()
+    }
+
+    /// The settings and UI language last configured. Cheap.
+    #[must_use]
+    pub fn configured(&self) -> (PrivacySettings, Option<String>) {
+        let snapshot = self.snapshot_copy();
+        (snapshot.privacy, snapshot.language)
+    }
+
     /// The action: mute the targets if they are live, otherwise make them live.
     /// Blocking: call from a blocking thread.
     pub fn toggle(&self) -> ToggleOutcome {
+        self.switch(None, Voice::Own)
+    }
+
+    /// Makes the targets `wanted` (muted or live), or flips them when `None`.
+    /// `voice` decides which notice a success posts. Blocking.
+    pub fn switch(&self, wanted: Option<MuteState>, voice: Voice) -> ToggleOutcome {
         let _gate = self.gate_guard();
         let snapshot = self.snapshot_copy();
         let all = self.system.list();
@@ -264,7 +212,14 @@ impl MicrophoneMute {
             return ToggleOutcome::NoTargets;
         }
         let names: Vec<String> = targets.iter().map(|m| m.name.clone()).collect();
-        let unmute = overall(&targets) == MuteState::Muted;
+        let goal = wanted.unwrap_or_else(|| {
+            if overall(&targets) == MuteState::Muted {
+                MuteState::Live
+            } else {
+                MuteState::Muted
+            }
+        });
+        let unmute = goal == MuteState::Live;
         let mut memory = self.memory.load();
         let mut failed = false;
         for target in &targets {
@@ -294,12 +249,30 @@ impl MicrophoneMute {
         if failed {
             return ToggleOutcome::Failed;
         }
-        self.announce(&snapshot, unmute, names);
+        match voice {
+            Voice::Own => self.announce(&snapshot, unmute, names),
+            Voice::Quiet => self.announce_quietly(&snapshot, unmute, names),
+        }
         if unmute {
             ToggleOutcome::Live
         } else {
             ToggleOutcome::Muted
         }
+    }
+
+    /// Posts the notice of the current state as a press would, for a combined
+    /// action whose other half failed or had nothing to change. Blocking.
+    pub fn announce_condition(&self) {
+        let _gate = self.gate_guard();
+        let snapshot = self.snapshot_copy();
+        let all = self.system.list();
+        let targets = targets(&snapshot.privacy, &all);
+        if targets.is_empty() {
+            return;
+        }
+        let names = targets.iter().map(|m| m.name.clone()).collect();
+        let unmute = overall(&targets) == MuteState::Live;
+        self.announce(&snapshot, unmute, names);
     }
 
     /// The agent started. Blocking.
@@ -366,6 +339,20 @@ impl MicrophoneMute {
             }
         }
         self.memory.save(&BTreeSet::new());
+    }
+
+    /// The notice of a press made as one half of a combined action: no timed
+    /// notice, only the held one that an off keeps while it is wanted.
+    fn announce_quietly(&self, snapshot: &Snapshot, unmute: bool, microphones: Vec<String>) {
+        if !unmute && snapshot.privacy.notices && snapshot.privacy.keep_notice {
+            self.put_notice(
+                NoticeLife::Held,
+                NoticeKind::MicrophonesMuted { microphones },
+                snapshot.language.clone(),
+            );
+        } else {
+            self.clear_held_notice();
+        }
     }
 
     /// Posts the notice for a press, or clears the held one when notices are off.

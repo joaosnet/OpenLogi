@@ -196,9 +196,11 @@ impl SettingsView {
             cx.observe_global::<crate::platform::installation::Installation>(|_, cx| cx.notify());
         let state_obs = Self::observe_state(window, cx);
         let activation_obs = Self::observe_registration_status(window, cx);
-        // Read the microphones when Settings opens, as well as on each activation.
+        // Read the microphones and cameras when Settings opens, as well as on each activation.
         #[cfg(all(target_os = "windows", not(test)))]
         AppState::refresh_microphones(cx);
+        #[cfg(all(target_os = "windows", not(test)))]
+        AppState::refresh_cameras(cx);
 
         let theme_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("appearance.filter_themes")));
@@ -344,6 +346,8 @@ impl SettingsView {
                 // reach the real Core Audio read.
                 #[cfg(all(target_os = "windows", not(test)))]
                 AppState::refresh_microphones(cx);
+                #[cfg(all(target_os = "windows", not(test)))]
+                AppState::refresh_cameras(cx);
             }
         })
     }

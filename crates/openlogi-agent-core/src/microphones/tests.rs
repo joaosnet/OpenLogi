@@ -5,11 +5,9 @@ use openlogi_core::config::{ChosenMicrophone, MicrophoneTargets, PrivacySettings
 use openlogi_hook::{Microphone, MicrophoneConnection, MicrophoneError, MuteState, SessionStart};
 use openlogi_ipc::NoticeKind;
 
-use super::{
-    FileMuteMemory, MicrophoneMute, MicrophoneSystem, MuteMemory, NoMuteMemory, ToggleOutcome,
-    overall, targets,
-};
+use super::{MicrophoneMute, MicrophoneSystem, ToggleOutcome, overall, targets};
 use crate::observable::ObservableState;
+use crate::remembered::{NoRememberedIds, RememberedIds};
 
 /// A microphone that is connected with the given mute, or disconnected.
 fn mic(id: &str, mute: Option<MuteState>, system_default: bool) -> Microphone {
@@ -80,7 +78,7 @@ impl MicrophoneSystem for FakeMicrophones {
 
 struct Rig {
     fake: Arc<FakeMicrophones>,
-    memory: Arc<NoMuteMemory>,
+    memory: Arc<NoRememberedIds>,
     observable: Arc<ObservableState>,
     service: MicrophoneMute,
 }
@@ -91,7 +89,7 @@ fn rig(mics: Vec<Microphone>, failing: Option<&str>) -> Rig {
         calls: Mutex::new(Vec::new()),
         failing: failing.map(str::to_owned),
     });
-    let memory = Arc::new(NoMuteMemory::default());
+    let memory = Arc::new(NoRememberedIds::default());
     let observable = Arc::new(ObservableState::new("test".to_owned()));
     let service = MicrophoneMute::new(fake.clone(), memory.clone(), observable.clone());
     Rig {
@@ -113,7 +111,7 @@ async fn shown(observable: &ObservableState) -> Vec<NoticeKind> {
         .collect()
 }
 
-fn remembered(memory: &NoMuteMemory) -> BTreeSet<String> {
+fn remembered(memory: &NoRememberedIds) -> BTreeSet<String> {
     memory.load()
 }
 
@@ -382,15 +380,4 @@ async fn a_failed_unmute_keeps_that_microphone_remembered() {
     assert_eq!(rig.service.toggle(), ToggleOutcome::Failed);
     assert_eq!(remembered(&rig.memory), ids(&["b"]));
     assert!(shown(&rig.observable).await.is_empty());
-}
-
-#[test]
-fn file_memory_round_trips_and_a_missing_file_is_empty() {
-    let dir = tempfile::tempdir().expect("a temporary directory");
-    let memory = FileMuteMemory::new(dir.path().join("state").join("muted.txt"));
-    assert!(memory.load().is_empty());
-    memory.save(&ids(&["mic-one", "mic-two"]));
-    assert_eq!(memory.load(), ids(&["mic-one", "mic-two"]));
-    memory.save(&BTreeSet::new());
-    assert!(memory.load().is_empty());
 }

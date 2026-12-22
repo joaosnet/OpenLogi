@@ -108,6 +108,8 @@ const ACTION_ICONS: &[(&str, &[u8])] = &[
     ("action-icons/volume-1.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/volume-1.svg"))),
     ("action-icons/volume-2.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/volume-2.svg"))),
     ("action-icons/volume-x.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/volume-x.svg"))),
+    ("action-icons/video-off.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/video-off.svg"))),
+    ("action-icons/video.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/video.svg"))),
     ("action-icons/x.svg", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/action-icons/x.svg"))),
 ];
 
@@ -127,6 +129,15 @@ pub const MIC_OFF_ICON: &str = "action-icons/mic-off.svg";
 
 /// The glyph on the overlay's microphone-on notice.
 pub const MIC_ICON: &str = "action-icons/mic.svg";
+
+/// The glyph on the overlay's camera-off notice, and on the "Turn Off Camera" action.
+pub const CAMERA_OFF_ICON: &str = "action-icons/video-off.svg";
+
+/// The glyph on the overlay's camera-on notice.
+pub const CAMERA_ON_ICON: &str = "action-icons/video.svg";
+
+/// The glyph on the combined microphone-and-camera notice and action (the shield).
+pub const PRIVACY_ICON: &str = "action-icons/shield.svg";
 
 /// The embedded SVG for an `action-icons/…` asset path — the same path
 /// `ActionRingIcon::asset_path` names — or `None` for any other path.
@@ -189,6 +200,14 @@ mod tests {
     fn the_lock_key_indicator_icon_is_embedded() {
         let loaded = ActionIcons.load(LOCK_KEY_ICON);
         assert!(matches!(loaded, Ok(Some(_))), "{LOCK_KEY_ICON} is missing");
+    }
+
+    #[test]
+    fn the_camera_and_privacy_icons_are_embedded() {
+        for path in [CAMERA_OFF_ICON, CAMERA_ON_ICON, PRIVACY_ICON] {
+            let loaded = ActionIcons.load(path);
+            assert!(matches!(loaded, Ok(Some(_))), "{path} is missing");
+        }
     }
 
     #[test]
