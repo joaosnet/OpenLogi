@@ -20,11 +20,11 @@ use openlogi_fixture::{
 use openlogi_ipc::client::ProtocolSkew;
 use openlogi_ipc::{
     ActionRingCommandError, ActionRingInvocation, Agent, AgentStatus, BacklightObservation,
-    CameraUse, ClientKind, ConfigReloadError, FlowIdentity, FlowPairTarget,
-    FlowPairingCommandError, FlowStatus, ForegroundApps, Generation, Identity, InventoryHealth,
-    LockKeyObservation, MonitorEvent, NoticeObservation, Observation, PROTOCOL_VERSION,
-    PairingCommandError, PairingFailure, PairingPhase, PairingUpdate, RingObservation, SavedConfig,
-    SavedConfigVerdict,
+    CameraUseReport, CameraUsesNotCleared, ClientKind, ConfigReloadError, FlowIdentity,
+    FlowPairTarget, FlowPairingCommandError, FlowStatus, ForegroundApps, Generation, Identity,
+    InventoryHealth, LockKeyObservation, MonitorEvent, NoticeObservation, Observation,
+    PROTOCOL_VERSION, PairingCommandError, PairingFailure, PairingPhase, PairingUpdate,
+    RingObservation, SavedConfig, SavedConfigVerdict,
 };
 use tarpc::client::RpcError;
 use tarpc::context::Context as TarpcContext;
@@ -454,11 +454,14 @@ impl Agent for TestAgent {
 
     async fn restart_unelevated(self, _: TarpcContext) {}
 
-    async fn camera_uses(self, _: TarpcContext) -> Vec<CameraUse> {
+    async fn camera_uses(self, _: TarpcContext) -> CameraUseReport {
         unreachable!("profile capture must never read the camera uses")
     }
 
-    async fn clear_camera_uses(self, _: TarpcContext) -> Vec<CameraUse> {
+    async fn clear_camera_uses(
+        self,
+        _: TarpcContext,
+    ) -> Result<CameraUseReport, CameraUsesNotCleared> {
         unreachable!("profile capture must never clear the camera uses")
     }
 

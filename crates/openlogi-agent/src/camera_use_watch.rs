@@ -4,27 +4,30 @@
 //! The decisions live in [`Watch`], which starts the monitor through a closure, so the
 //! tests drive it with a fake.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use openlogi_agent_core::camera_use::{CameraUseLog, CameraUser};
+use openlogi_agent_core::camera_use::{CameraUseLog, CameraUser, WatchSetting};
 use openlogi_camera::{CameraUseError, watch_camera_use};
 use tracing::warn;
 
 use crate::camera_owner::{Plan, Presence, plan};
 
-/// How often the setting is checked.
+/// How often the monitor is checked. A change of the setting does not wait for it.
 const CHECK_PERIOD: Duration = Duration::from_secs(5);
 
 /// How long a monitor is trusted. A new one reports the current users at once, which
 /// makes up for a change the old one missed, for example when the camera service
 /// restarted.
-const RENEW_AFTER: Duration = Duration::from_secs(5 * 60);
+const RENEW_AFTER: Duration = Duration::from_mins(5);
 
 /// Keeps a monitor of type `H` for as long as the setting is on.
 struct Watch<H, S> {
     start: S,
     held: Option<(H, Instant)>,
+    /// The revision of the setting that the monitor was started for.
+    revision: Option<u64>,
     /// The last failure reported, so a failure that repeats is logged once.
     last_error: Option<CameraUseError>,
 }
@@ -34,13 +37,32 @@ impl<H, S: Fn() -> Result<H, CameraUseError>> Watch<H, S> {
         Self {
             start,
             held: None,
+            revision: None,
             last_error: None,
         }
     }
 
-    /// Makes the monitor match `wanted`. Returns an error to log when this tick fails in
-    /// a way the previous one did not.
-    fn tick(&mut self, wanted: Presence, now: Instant) -> Option<CameraUseError> {
+    /// Whether a monitor is running.
+    fn watching(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// Makes the monitor match `setting`. Returns an error to log when this tick fails
+    /// in a way the previous one did not.
+    ///
+    /// A setting that was switched since the last tick always gets a new monitor. When
+    /// it went off and on, the log lost track of the uses, and only a new monitor
+    /// reports the ones going on.
+    fn tick(&mut self, setting: WatchSetting, now: Instant) -> Option<CameraUseError> {
+        if self.revision.replace(setting.revision) != Some(setting.revision) {
+            self.held = None;
+            self.last_error = None;
+        }
+        let wanted = if setting.enabled {
+            Presence::Present
+        } else {
+            Presence::Absent
+        };
         // An old monitor counts as absent, but stays until its replacement works.
         let held = match &self.held {
             Some((_, started)) if now.duration_since(*started) < RENEW_AFTER => Presence::Present,
@@ -82,22 +104,22 @@ pub(crate) fn spawn(log: Arc<CameraUseLog>) {
     }
 }
 
-/// Ticks forever, logging each new failure.
+/// Ticks forever, at once when the setting is switched, logging each new failure.
 fn run(log: &Arc<CameraUseLog>) {
+    let started = Cell::new(0);
     let mut watch = Watch::new(|| {
         let log = Arc::clone(log);
-        watch_camera_use(move |users| log.report(&others(users), unix_now()))
+        let monitor = started.get() + 1;
+        started.set(monitor);
+        watch_camera_use(move |users| log.report(monitor, &others(users), unix_now()))
     });
+    let mut setting = log.watch_setting();
     loop {
-        let wanted = if log.enabled() {
-            Presence::Present
-        } else {
-            Presence::Absent
-        };
-        if let Some(error) = watch.tick(wanted, Instant::now()) {
+        if let Some(error) = watch.tick(setting, Instant::now()) {
             warn!(%error, "camera use is not watched");
         }
-        std::thread::sleep(CHECK_PERIOD);
+        log.set_watched(setting.revision, watch.watching());
+        setting = log.wait_for_switch(setting.revision, CHECK_PERIOD);
     }
 }
 
@@ -131,8 +153,11 @@ mod tests {
 
     use openlogi_camera::CameraUseError;
 
-    use super::{RENEW_AFTER, Watch, others};
-    use crate::camera_owner::Presence;
+    use super::{RENEW_AFTER, Watch, WatchSetting, others};
+
+    fn setting(enabled: bool, revision: u64) -> WatchSetting {
+        WatchSetting { enabled, revision }
+    }
 
     #[test]
     fn the_monitor_follows_the_setting_and_is_renewed() {
@@ -142,15 +167,28 @@ mod tests {
             Ok(())
         });
         let now = Instant::now();
-        assert_eq!(watch.tick(Presence::Absent, now), None);
+        assert_eq!(watch.tick(setting(false, 0), now), None);
         assert_eq!(starts.get(), 0);
-        watch.tick(Presence::Present, now);
-        watch.tick(Presence::Present, now);
+        watch.tick(setting(true, 1), now);
+        watch.tick(setting(true, 1), now);
         assert_eq!(starts.get(), 1);
-        watch.tick(Presence::Present, now + RENEW_AFTER);
+        watch.tick(setting(true, 1), now + RENEW_AFTER);
         assert_eq!(starts.get(), 2);
-        watch.tick(Presence::Absent, now + RENEW_AFTER * 3);
-        assert!(watch.held.is_none());
+        watch.tick(setting(false, 2), now + RENEW_AFTER * 3);
+        assert!(!watch.watching());
+        assert_eq!(starts.get(), 2);
+    }
+
+    #[test]
+    fn off_and_on_between_two_ticks_starts_a_new_monitor() {
+        let starts = Cell::new(0);
+        let mut watch = Watch::new(|| {
+            starts.set(starts.get() + 1);
+            Ok(())
+        });
+        let now = Instant::now();
+        watch.tick(setting(true, 1), now);
+        watch.tick(setting(true, 3), now);
         assert_eq!(starts.get(), 2);
     }
 
@@ -166,12 +204,12 @@ mod tests {
             }
         });
         let now = Instant::now();
-        watch.tick(Presence::Present, now);
+        watch.tick(setting(true, 1), now);
         fails.set(true);
         let later = now + RENEW_AFTER;
-        assert_eq!(watch.tick(Presence::Present, later), Some(error.clone()));
-        assert_eq!(watch.tick(Presence::Present, later), None);
-        assert!(watch.held.is_some());
+        assert_eq!(watch.tick(setting(true, 1), later), Some(error.clone()));
+        assert_eq!(watch.tick(setting(true, 1), later), None);
+        assert!(watch.watching());
     }
 
     #[test]

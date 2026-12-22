@@ -31,10 +31,11 @@ use openlogi_hid::{
 use openlogi_ipc::transport;
 use openlogi_ipc::{
     ActionRingCommandError, ActionRingInvocation, Agent, AgentSnapshot, AgentStatus,
-    BacklightObservation, CameraUse, ClientKind, ConfigReloadError, FlowIdentity, FlowPairTarget,
-    FlowPairingCommandError, Generation, Identity, LockKeyObservation, MonitorEvent,
-    NoticeObservation, Observation, PROTOCOL_VERSION, PairingCommandError, PairingFailure,
-    PairingUpdate, RingObservation, SavedConfig, SavedConfigVerdict,
+    BacklightObservation, CameraUseReport, CameraUsesNotCleared, ClientKind, ConfigReloadError,
+    FlowIdentity, FlowPairTarget, FlowPairingCommandError, Generation, Identity,
+    LockKeyObservation, MonitorEvent, NoticeObservation, Observation, PROTOCOL_VERSION,
+    PairingCommandError, PairingFailure, PairingUpdate, RingObservation, SavedConfig,
+    SavedConfigVerdict,
 };
 use succession::Compat;
 
@@ -619,21 +620,20 @@ impl Agent for AgentServer {
         }
     }
 
-    async fn camera_uses(self, _: Context) -> Vec<CameraUse> {
+    async fn camera_uses(self, _: Context) -> CameraUseReport {
         self.orchestrator.lock().await.camera_use().uses()
     }
 
-    async fn clear_camera_uses(self, _: Context) -> Vec<CameraUse> {
+    async fn clear_camera_uses(self, _: Context) -> Result<CameraUseReport, CameraUsesNotCleared> {
         let log = self.orchestrator.lock().await.camera_use();
-        let clearing = Arc::clone(&log);
         // Writes the file, so it runs off the async threads.
-        match tokio::task::spawn_blocking(move || clearing.clear()).await {
-            Ok(remaining) => remaining,
-            Err(error) => {
-                warn!(%error, "clearing the camera uses failed");
-                log.uses()
-            }
-        }
+        let cleared = tokio::task::spawn_blocking(move || log.clear())
+            .await
+            .unwrap_or_else(|error| Err(error.into()));
+        cleared.map_err(|error| {
+            warn!(%error, "could not clear the camera uses");
+            CameraUsesNotCleared
+        })
     }
 }
 

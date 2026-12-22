@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use openlogi_core::config::PrivacySettings;
-use openlogi_ipc::{CameraUse, CameraUseEnd, NoticeKind};
+use openlogi_ipc::{CameraUse, CameraUseEnd, CameraWatch, NoticeKind};
 
 use super::{CameraUseLog, CameraUser, CameraUses, KEPT, SAME_USE_SECONDS};
 use crate::observable::ObservableState;
@@ -148,20 +149,20 @@ fn the_oldest_finished_uses_go_first() {
 #[test]
 fn clearing_keeps_the_uses_still_going_on() {
     let log = log(None, watching());
-    log.report(&[user(1, "Zoom")], 100);
-    log.report(&[user(2, "Teams")], 110);
+    log.report(1, &[user(1, "Zoom")], 100);
+    log.report(1, &[user(2, "Teams")], 110);
     assert_eq!(
-        log.clear(),
+        log.clear().expect("nothing to write").uses,
         [recorded(Some("Teams"), 110, CameraUseEnd::InUse)]
     );
-    assert_eq!(log.uses().len(), 1);
+    assert_eq!(log.uses().uses.len(), 1);
 }
 
 #[test]
 fn a_started_use_posts_one_notice() {
     let log = log(None, watching());
-    log.report(&[user(1, "Zoom")], 100);
-    log.report(&[user(1, "Zoom")], 101);
+    log.report(1, &[user(1, "Zoom")], 100);
+    log.report(1, &[user(1, "Zoom")], 101);
     assert_eq!(
         notices(&log),
         [NoticeKind::CameraInUse {
@@ -180,27 +181,28 @@ fn without_notices_the_use_is_still_recorded() {
             ..watching()
         },
     );
-    log.report(&[user(1, "Zoom")], 100);
+    log.report(1, &[user(1, "Zoom")], 100);
     assert!(notices(&log).is_empty());
-    assert_eq!(log.uses().len(), 1);
+    assert_eq!(log.uses().uses.len(), 1);
 }
 
 #[test]
 fn nothing_is_recorded_while_the_setting_is_off() {
     let log = log(None, PrivacySettings::default());
-    assert!(!log.enabled());
-    log.report(&[user(1, "Zoom")], 100);
-    assert!(log.uses().is_empty());
+    assert!(!log.watch_setting().enabled);
+    assert_eq!(log.uses().watch, CameraWatch::Off);
+    log.report(1, &[user(1, "Zoom")], 100);
+    assert!(log.uses().uses.is_empty());
     assert!(notices(&log).is_empty());
 }
 
 #[test]
 fn turning_the_setting_off_leaves_the_end_unknown() {
     let log = log(None, watching());
-    log.report(&[user(1, "Zoom")], 100);
+    log.report(1, &[user(1, "Zoom")], 100);
     log.configure(PrivacySettings::default(), None);
     assert_eq!(
-        log.uses(),
+        log.uses().uses,
         [recorded(Some("Zoom"), 100, CameraUseEnd::Unknown)]
     );
 }
@@ -210,8 +212,8 @@ fn the_list_survives_a_restart_without_the_open_end() {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let file = dir.path().join("state").join("camera-use.json");
     let first = log(Some(file.clone()), watching());
-    first.report(&[user(1, "Zoom")], 100);
-    first.report(&[user(2, "Teams")], 110);
+    first.report(1, &[user(1, "Zoom")], 100);
+    first.report(1, &[user(2, "Teams")], 110);
     drop(first);
 
     let second = log(Some(file.clone()), watching());
@@ -219,16 +221,16 @@ fn the_list_survives_a_restart_without_the_open_end() {
         recorded(Some("Teams"), 110, CameraUseEnd::Unknown),
         recorded(Some("Zoom"), 100, CameraUseEnd::At(110)),
     ];
-    assert_eq!(second.uses(), earlier);
-    second.report(&[user(2, "Teams")], 111);
+    assert_eq!(second.uses().uses, earlier);
+    second.report(1, &[user(2, "Teams")], 111);
     assert_eq!(
-        second.uses().len(),
+        second.uses().uses.len(),
         3,
         "an earlier run's use never continues"
     );
-    second.report(&[], 112);
-    second.clear();
-    assert!(log(Some(file), watching()).uses().is_empty());
+    second.report(1, &[], 112);
+    second.clear().expect("the file can be replaced");
+    assert!(log(Some(file), watching()).uses().uses.is_empty());
 }
 
 #[test]
@@ -236,5 +238,126 @@ fn a_damaged_file_is_an_empty_list() {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let file = dir.path().join("camera-use.json");
     std::fs::write(&file, "not json").expect("write the damaged file");
-    assert!(log(Some(file), watching()).uses().is_empty());
+    assert!(log(Some(file), watching()).uses().uses.is_empty());
+}
+
+#[test]
+fn two_photos_two_seconds_apart_are_two_uses_with_two_notices() {
+    let log = log(None, watching());
+    for (users, now) in [
+        (vec![user(1, "Photo")], 100),
+        (Vec::new(), 100),
+        (vec![user(1, "Photo")], 102),
+        (Vec::new(), 102),
+    ] {
+        log.report(1, &users, now);
+    }
+    assert_eq!(
+        log.uses().uses,
+        [
+            recorded(Some("Photo"), 102, CameraUseEnd::At(102)),
+            recorded(Some("Photo"), 100, CameraUseEnd::At(100)),
+        ]
+    );
+    assert_eq!(notices(&log).len(), 2);
+}
+
+#[test]
+fn programs_with_one_file_name_in_two_folders_are_two_uses() {
+    let log = log(None, watching());
+    let known = user(1, "good/Zoom");
+    let other = user(2, "other/Zoom");
+    log.report(1, std::slice::from_ref(&known), 100);
+    log.report(1, &[known, other], 110);
+    assert_eq!(log.uses().uses.len(), 2);
+    assert_eq!(notices(&log).len(), 2);
+    assert!(
+        log.uses()
+            .uses
+            .iter()
+            .all(|used| used.program.as_deref() == Some("Zoom")),
+        "the list shows the name, not the folder"
+    );
+}
+
+#[test]
+fn a_new_monitor_continues_the_use_and_silences_the_old_one() {
+    let log = log(None, watching());
+    log.report(1, &[user(1, "Zoom")], 100);
+    log.report(2, &[], 400);
+    log.report(2, &[user(1, "Zoom")], 400);
+    assert_eq!(
+        log.uses().uses,
+        [recorded(Some("Zoom"), 100, CameraUseEnd::InUse)]
+    );
+    log.report(2, &[], 410);
+    log.report(1, &[user(1, "Zoom")], 410);
+    assert_eq!(
+        log.uses().uses,
+        [recorded(Some("Zoom"), 100, CameraUseEnd::At(410))],
+        "a late report must not open the use again"
+    );
+    assert_eq!(notices(&log).len(), 1);
+}
+
+#[test]
+fn turning_the_setting_off_and_on_records_the_current_use_again() {
+    let log = log(None, watching());
+    let before = log.watch_setting();
+    log.report(1, &[user(1, "Zoom")], 100);
+    log.configure(PrivacySettings::default(), None);
+    log.configure(watching(), None);
+    let after = log.wait_for_switch(before.revision, Duration::ZERO);
+    assert!(after.enabled);
+    assert_ne!(after.revision, before.revision);
+    log.report(2, &[user(1, "Zoom")], 101);
+    assert_eq!(
+        log.uses().uses,
+        [
+            recorded(Some("Zoom"), 101, CameraUseEnd::InUse),
+            recorded(Some("Zoom"), 100, CameraUseEnd::Unknown),
+        ]
+    );
+}
+
+#[test]
+fn turning_the_setting_on_wakes_the_watcher() {
+    let log = Arc::new(log(None, PrivacySettings::default()));
+    let waiting = Arc::clone(&log);
+    let revision = log.watch_setting().revision;
+    let watcher =
+        std::thread::spawn(move || waiting.wait_for_switch(revision, Duration::from_secs(60)));
+    log.configure(watching(), None);
+    assert!(watcher.join().expect("the watcher returns").enabled);
+}
+
+#[test]
+fn the_report_says_whether_uses_are_seen() {
+    let log = log(None, watching());
+    let revision = log.watch_setting().revision;
+    assert_eq!(log.uses().watch, CameraWatch::Starting);
+    log.set_watched(revision, true);
+    assert_eq!(log.uses().watch, CameraWatch::Watching);
+    log.set_watched(revision, false);
+    assert_eq!(log.uses().watch, CameraWatch::Unavailable);
+    log.configure(PrivacySettings::default(), None);
+    log.set_watched(revision, true);
+    assert_eq!(log.uses().watch, CameraWatch::Off);
+}
+
+#[test]
+fn a_list_that_cannot_be_written_is_not_cleared() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let file = dir.path().join("camera-use.json");
+    let log = log(Some(file.clone()), watching());
+    log.report(1, &[user(1, "Zoom")], 100);
+    log.report(1, &[], 110);
+    let before = log.uses();
+    // A folder in the file's place cannot be replaced by a file.
+    std::fs::remove_file(&file).expect("remove the list");
+    std::fs::create_dir(&file).expect("block the list");
+    std::fs::write(file.join("inside"), "").expect("fill the folder");
+    log.clear().unwrap_err();
+    assert_eq!(log.uses(), before);
+    assert!(!file.with_extension("tmp").exists());
 }

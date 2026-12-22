@@ -116,6 +116,10 @@ impl SettingsPage {
     }
 }
 
+/// How often the recorded camera uses are read while Settings is open.
+#[cfg(all(target_os = "windows", not(test)))]
+const CAMERA_USE_PERIOD: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Appearance-page theme-grid filter. View-local (not persisted) UI state.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum ThemeFilter {
@@ -180,6 +184,9 @@ pub struct SettingsView {
     /// lets the agent's idle janitor turn monitoring back off.
     #[cfg(all(target_os = "macos", debug_assertions))]
     _monitor_task: gpui::Task<()>,
+    /// Reads the recorded camera uses for the Privacy page while Settings is open.
+    #[cfg(all(target_os = "windows", not(test)))]
+    _camera_use_task: gpui::Task<()>,
 }
 
 impl SettingsView {
@@ -201,8 +208,15 @@ impl SettingsView {
         AppState::refresh_microphones(cx);
         #[cfg(all(target_os = "windows", not(test)))]
         AppState::refresh_cameras(cx);
+        // The list changes while the window is open, so it is read again and again. The
+        // task ends with the view.
         #[cfg(all(target_os = "windows", not(test)))]
-        AppState::apply(cx, AppState::read_camera_uses);
+        let camera_use_task = cx.spawn(async move |_view, cx| {
+            loop {
+                cx.update(|cx| AppState::apply(cx, AppState::read_camera_uses));
+                cx.background_executor().timer(CAMERA_USE_PERIOD).await;
+            }
+        });
 
         let theme_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("appearance.filter_themes")));
@@ -286,6 +300,8 @@ impl SettingsView {
             input_access_grant: permissions::InputAccessGrant::default(),
             #[cfg(all(target_os = "macos", debug_assertions))]
             _monitor_task: monitor_task,
+            #[cfg(all(target_os = "windows", not(test)))]
+            _camera_use_task: camera_use_task,
         }
     }
 
@@ -350,8 +366,6 @@ impl SettingsView {
                 AppState::refresh_microphones(cx);
                 #[cfg(all(target_os = "windows", not(test)))]
                 AppState::refresh_cameras(cx);
-                #[cfg(all(target_os = "windows", not(test)))]
-                AppState::apply(cx, AppState::read_camera_uses);
             }
         })
     }

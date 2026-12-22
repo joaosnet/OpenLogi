@@ -1,15 +1,16 @@
 //! Which programs used a camera, and when: a short list kept on this computer,
 //! with a notice each time a use starts.
 //!
-//! [`CameraUses`] decides what a report changes and takes the time as an argument.
+//! `CameraUses` decides what a report changes and takes the time as an argument.
 //! [`CameraUseLog`] adds the settings, the notice and the file.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use openlogi_core::config::PrivacySettings;
-use openlogi_ipc::{CameraUse, CameraUseEnd, NoticeKind};
+use openlogi_ipc::{CameraUse, CameraUseEnd, CameraUseReport, CameraWatch, NoticeKind};
 use tracing::warn;
 
 use crate::observable::ObservableState;
@@ -17,10 +18,10 @@ use crate::observable::ObservableState;
 /// How many uses are kept. The oldest finished ones go first.
 const KEPT: usize = 50;
 
-/// A program that stops and starts the same camera again within this many seconds
-/// continues one use. Programs do that while they set the camera up, and a new
-/// monitor starts with an empty report.
-const SAME_USE_SECONDS: u64 = 5;
+/// A program that starts the same camera again within this many seconds continues one
+/// use. A new monitor can start with an empty report and list the current uses right
+/// after it, which must not end them. Kept short, so two photos in a row are two uses.
+const SAME_USE_SECONDS: u64 = 1;
 
 /// One process using one camera, as the operating system reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,17 +36,19 @@ pub struct CameraUser {
     pub camera: String,
 }
 
-/// Who a recorded use belongs to. Several processes of one program count as one.
+/// Who a recorded use belongs to. Several processes of one program count as one, and
+/// the whole path tells programs with the same file name apart. Never saved: the file
+/// holds only the name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Identity {
-    program: Result<String, u32>,
+    program: Result<PathBuf, u32>,
     camera_id: String,
 }
 
 impl Identity {
     fn of(user: &CameraUser) -> Self {
         Self {
-            program: program_name(user).ok_or(user.process_id),
+            program: user.program.clone().ok_or(user.process_id),
             camera_id: user.camera_id.clone(),
         }
     }
@@ -159,6 +162,15 @@ impl CameraUses {
         self.entries.retain(Entry::in_use);
     }
 
+    /// What [`Self::clear`] would leave.
+    fn going_on(&self) -> Vec<CameraUse> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.in_use())
+            .map(|entry| entry.recorded.clone())
+            .collect()
+    }
+
     /// Drops the oldest finished uses above [`KEPT`].
     fn forget_oldest(&mut self) {
         while self.entries.len() > KEPT {
@@ -177,16 +189,48 @@ impl CameraUses {
     }
 }
 
+/// The setting as the watcher needs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WatchSetting {
+    /// Whether camera use should be watched.
+    pub enabled: bool,
+    /// Grows each time the setting is turned on or off, so a watcher also notices that
+    /// it went off and on again since it last looked.
+    pub revision: u64,
+}
+
 /// Everything behind the log's lock.
 struct State {
     settings: PrivacySettings,
     language: Option<String>,
     uses: CameraUses,
+    revision: u64,
+    watch: CameraWatch,
+    /// The newest monitor that reported. Older ones are no longer listened to.
+    monitor: u64,
+}
+
+impl State {
+    fn watch_setting(&self) -> WatchSetting {
+        WatchSetting {
+            enabled: self.settings.camera_use,
+            revision: self.revision,
+        }
+    }
+
+    fn report(&self) -> CameraUseReport {
+        CameraUseReport {
+            watch: self.watch,
+            uses: self.uses.recorded(),
+        }
+    }
 }
 
 /// Records camera use while the setting is on, and tells the user when one starts.
 pub struct CameraUseLog {
     state: Mutex<State>,
+    /// Signalled when the setting is turned on or off.
+    switched: Condvar,
     /// Where the list is kept between runs. `None` keeps it for this run only.
     file: Option<PathBuf>,
     observable: Arc<ObservableState>,
@@ -197,13 +241,17 @@ impl CameraUseLog {
     /// [`Self::configure`] turns it on.
     #[must_use]
     pub fn new(file: Option<PathBuf>, observable: Arc<ObservableState>) -> Self {
-        let earlier = file.as_deref().map(load).unwrap_or_default();
+        let earlier = file.as_deref().map_or_default(load);
         Self {
             state: Mutex::new(State {
                 settings: PrivacySettings::default(),
                 language: None,
                 uses: CameraUses::from_earlier_run(earlier),
+                revision: 0,
+                watch: CameraWatch::Off,
+                monitor: 0,
             }),
+            switched: Condvar::new(),
             file,
             observable,
         }
@@ -212,28 +260,65 @@ impl CameraUseLog {
     /// Takes the current privacy settings and the language for notices.
     pub fn configure(&self, settings: PrivacySettings, language: Option<String>) {
         let mut state = self.state();
-        let turned_off = state.settings.camera_use && !settings.camera_use;
+        let switched = state.settings.camera_use != settings.camera_use;
         state.settings = settings;
         state.language = language;
-        if turned_off {
+        if !switched {
+            return;
+        }
+        state.revision += 1;
+        if state.settings.camera_use {
+            state.watch = CameraWatch::Starting;
+        } else {
+            state.watch = CameraWatch::Off;
             state.uses.lose_track();
             self.save(&state.uses);
         }
+        self.switched.notify_all();
     }
 
-    /// Whether camera use should be watched.
+    /// The setting now.
     #[must_use]
-    pub fn enabled(&self) -> bool {
-        self.state().settings.camera_use
+    pub fn watch_setting(&self) -> WatchSetting {
+        self.state().watch_setting()
     }
 
-    /// Records a report: `users` is everyone using a camera at `now`, in seconds since
-    /// the Unix epoch. Ignored while the setting is off.
-    pub fn report(&self, users: &[CameraUser], now: u64) {
+    /// Waits until the setting is no longer at `revision`, for at most `patience`, and
+    /// returns it.
+    #[must_use]
+    pub fn wait_for_switch(&self, revision: u64, patience: Duration) -> WatchSetting {
+        let (state, _) = self
+            .switched
+            .wait_timeout_while(self.state(), patience, |state| state.revision == revision)
+            .unwrap_or_else(PoisonError::into_inner);
+        state.watch_setting()
+    }
+
+    /// Takes whether a monitor works, for the setting at `revision`. Ignored when the
+    /// setting changed since.
+    pub fn set_watched(&self, revision: u64, watched: bool) {
         let mut state = self.state();
-        if !state.settings.camera_use {
+        if state.settings.camera_use && state.revision == revision {
+            state.watch = if watched {
+                CameraWatch::Watching
+            } else {
+                CameraWatch::Unavailable
+            };
+        }
+    }
+
+    /// Records a report from the monitor numbered `monitor`: `users` is everyone using
+    /// a camera at `now`, in seconds since the Unix epoch.
+    ///
+    /// Ignored while the setting is off. Monitors are numbered in the order they start,
+    /// and one that reports after a newer one did is ignored too: it is being replaced,
+    /// and its list can be out of date.
+    pub fn report(&self, monitor: u64, users: &[CameraUser], now: u64) {
+        let mut state = self.state();
+        if !state.settings.camera_use || monitor < state.monitor {
             return;
         }
+        state.monitor = monitor;
         let before = state.uses.recorded();
         let started = state.uses.report(users, now);
         if state.uses.recorded() != before {
@@ -253,25 +338,35 @@ impl CameraUseLog {
         }
     }
 
-    /// The recorded uses, newest first.
+    /// The recorded uses, newest first, and whether new ones are being seen.
     #[must_use]
-    pub fn uses(&self) -> Vec<CameraUse> {
-        self.state().uses.recorded()
+    pub fn uses(&self) -> CameraUseReport {
+        self.state().report()
     }
 
     /// Forgets every use that ended and returns the ones still going on.
-    pub fn clear(&self) -> Vec<CameraUse> {
+    ///
+    /// # Errors
+    ///
+    /// The file could not be replaced. Every use is kept then, because the old file
+    /// would bring them back at the next start.
+    pub fn clear(&self) -> std::io::Result<CameraUseReport> {
         let mut state = self.state();
+        self.write(&state.uses.going_on())?;
         state.uses.clear();
-        self.save(&state.uses);
-        state.uses.recorded()
+        Ok(state.report())
     }
 
     fn save(&self, uses: &CameraUses) {
-        let Some(path) = &self.file else { return };
-        if let Err(error) = write_atomically(path, &uses.recorded()) {
-            warn!(path = %path.display(), %error, "could not save the camera uses");
+        if let Err(error) = self.write(&uses.recorded()) {
+            warn!(%error, "could not save the camera uses");
         }
+    }
+
+    fn write(&self, uses: &[CameraUse]) -> std::io::Result<()> {
+        self.file
+            .as_deref()
+            .map_or(Ok(()), |path| write_atomically(path, uses))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -296,14 +391,22 @@ fn load(path: &Path) -> Vec<CameraUse> {
 }
 
 /// Writes the uses to a temporary file beside `path`, then renames it over `path`, so a
-/// crash never leaves a half-written list.
+/// crash never leaves a half-written list. A failure leaves no temporary file.
 fn write_atomically(path: &Path, uses: &[CameraUse]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, serde_json::to_vec(uses)?)?;
-    std::fs::rename(&temporary, path)
+    let bytes = serde_json::to_vec(uses)?;
+    let replaced =
+        std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, path));
+    if replaced.is_err()
+        && let Err(error) = std::fs::remove_file(&temporary)
+        && error.kind() != ErrorKind::NotFound
+    {
+        warn!(path = %temporary.display(), %error, "could not remove a temporary file");
+    }
+    replaced
 }
 
 #[cfg(test)]

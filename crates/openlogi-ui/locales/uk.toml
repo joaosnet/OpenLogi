@@ -1117,11 +1117,14 @@ camera_use_watch = "Показувати, коли програма викори
 camera_use_watch_description = "Показує сповіщення, коли програма вмикає камеру, навіть для одного знімка, і додає запис сюди. Список залишається на цьому комп'ютері."
 camera_use_list = "Записані використання"
 camera_use_empty = "Записів ще немає"
+camera_use_unavailable = "Зараз не вдається прочитати список"
+camera_use_unwatched = "Windows не повідомляє про використання камери, тому нові записи не додаються"
 camera_use_unknown = "Невідома програма"
 camera_use_now = "%{camera}, з %{start}"
 camera_use_ended = "%{camera}, з %{start} до %{end}"
 camera_use_no_end = "%{camera}, %{start}, завершення не записано"
 camera_use_clear = "Очистити список"
+camera_use_clear_failed = "Не вдалося очистити список. Спробуйте ще раз."
 camera_use_date_format = "%d.%m.%Y %H:%M"
 
 [tray]

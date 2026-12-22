@@ -257,10 +257,14 @@ pub enum GuiUpdate {
         intent: UnpairIntent,
         result: Result<(), UnpairFailure>,
     },
-    /// The camera uses the agent recorded, newest first. Answers
-    /// [`ReadCameraUses`] and [`ClearCameraUses`].
+    /// The camera uses the agent recorded, or `None` when no agent answered. Answers
+    /// [`ReadCameraUses`].
     #[cfg(target_os = "windows")]
-    CameraUses(Vec<openlogi_ipc::CameraUse>),
+    CameraUses(Option<openlogi_ipc::CameraUseReport>),
+    /// The camera uses left after clearing, or that nothing was cleared. Answers
+    /// [`ClearCameraUses`].
+    #[cfg(target_os = "windows")]
+    CameraUsesCleared(Result<openlogi_ipc::CameraUseReport, openlogi_ipc::CameraUsesNotCleared>),
 }
 
 /// Why the GUI asked a receiver to drop a pairing, which decides what the

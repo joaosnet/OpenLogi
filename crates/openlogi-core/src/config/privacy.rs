@@ -136,6 +136,10 @@ impl Default for VirtualCameraSettings {
 /// for every field it predates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent on/off user preferences, not a state machine"
+)]
 pub struct PrivacySettings {
     /// Which microphones the mute action acts on. **All by default.**
     pub microphones: MicrophoneTargets,

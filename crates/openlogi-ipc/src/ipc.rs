@@ -1012,6 +1012,33 @@ pub enum CameraUseEnd {
     Unknown,
 }
 
+/// Whether the agent sees who uses the cameras.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CameraWatch {
+    /// The setting is off.
+    Off,
+    /// The setting is on and the agent is about to watch.
+    Starting,
+    /// Every use is seen.
+    Watching,
+    /// The setting is on, but the system refuses to report camera use. The agent
+    /// keeps trying.
+    Unavailable,
+}
+
+/// The recorded camera uses, and whether new ones are being seen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CameraUseReport {
+    /// Whether the agent sees who uses the cameras.
+    pub watch: CameraWatch,
+    /// The uses, newest first.
+    pub uses: Vec<CameraUse>,
+}
+
+/// The agent could not remove the camera uses from its file, so it kept them all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CameraUsesNotCleared;
+
 /// One notice the overlay is showing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
@@ -1369,11 +1396,11 @@ pub trait Agent {
     /// again without administrator rights. No-op when the agent is not
     /// elevated.
     async fn restart_unelevated();
-    /// The recorded camera uses, newest first. Empty while
-    /// `PrivacySettings::camera_use` has never been on, and on platforms that do
-    /// not report camera use.
-    async fn camera_uses() -> Vec<CameraUse>;
-    /// Forget every recorded camera use that ended. Returns what remains: the uses
-    /// still going on.
-    async fn clear_camera_uses() -> Vec<CameraUse>;
+    /// The recorded camera uses, and whether new ones are being seen. The list is
+    /// empty while `PrivacySettings::camera_use` has never been on, and on
+    /// platforms that do not report camera use.
+    async fn camera_uses() -> CameraUseReport;
+    /// Forget every recorded camera use that ended. Returns what remains, the uses
+    /// still going on, only once the file no longer holds the others.
+    async fn clear_camera_uses() -> Result<CameraUseReport, CameraUsesNotCleared>;
 }

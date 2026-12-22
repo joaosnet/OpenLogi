@@ -469,8 +469,12 @@ impl Runtime {
                 });
             }
             #[cfg(target_os = "windows")]
-            ipc::GuiUpdate::CameraUses(uses) => {
-                cx.update(|cx| AppState::apply(cx, |state| state.set_camera_uses(uses)));
+            ipc::GuiUpdate::CameraUses(answer) => {
+                cx.update(|cx| AppState::apply(cx, |state| state.set_camera_uses(answer)));
+            }
+            #[cfg(target_os = "windows")]
+            ipc::GuiUpdate::CameraUsesCleared(answer) => {
+                cx.update(|cx| AppState::apply(cx, |state| state.finish_camera_uses_clear(answer)));
             }
         }
     }

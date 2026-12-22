@@ -45,7 +45,7 @@ pub struct CameraUseMonitor {
 ///
 /// Every call carries the full list, so a program that is missing from it has
 /// stopped. The first calls come at once; the very first can be empty even while a
-/// camera is in use. A program that only lists or opens a camera, without taking a
+/// camera is in use, and nothing is reported when this fails. A program that only lists or opens a camera, without taking a
 /// picture, is not reported. `report` runs on a thread Windows owns.
 ///
 /// # Errors

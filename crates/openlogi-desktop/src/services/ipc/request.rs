@@ -23,12 +23,12 @@ use openlogi_core::hid::{
     EasySwitchHosts, FnLockState, ForceSensingInfo, LightCommand, OnboardState, PointerSpeed,
     ReceiverSelector, ReportRate, ReportRateInfo, SidetoneLevel, SmartShiftStatus, WriteError,
 };
-#[cfg(target_os = "windows")]
-use openlogi_ipc::CameraUse;
 use openlogi_ipc::{
     AgentClient, ChosenLight, ConfigReloadError, FlowPairTarget, FlowPairingCommandError,
     PairingCommandError, PairingFailure, SavedConfig, SavedConfigVerdict,
 };
+#[cfg(target_os = "windows")]
+use openlogi_ipc::{CameraUseReport, CameraUsesNotCleared};
 use tarpc::client::RpcError;
 use tarpc::context;
 use tokio::sync::{mpsc, oneshot};
@@ -1181,41 +1181,34 @@ pub struct ReadCameraUses;
 
 #[cfg(target_os = "windows")]
 impl Request for ReadCameraUses {
-    type Answer = Vec<CameraUse>;
+    type Answer = CameraUseReport;
 
     async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
         client.camera_uses(context::current()).await
     }
 
     fn deliver(self, outcome: Result<Self::Answer, Unavailable>, updates: &UpdateSender) {
-        report_camera_uses(updates, outcome);
+        let _ = updates.send(GuiUpdate::CameraUses(outcome.ok()));
     }
 }
 
-/// Clear the camera uses that ended, answered as [`GuiUpdate::CameraUses`] with the
-/// ones that are left.
+/// Clear the camera uses that ended, answered as [`GuiUpdate::CameraUsesCleared`] with
+/// the ones that are left.
 #[cfg(target_os = "windows")]
 pub struct ClearCameraUses;
 
 #[cfg(target_os = "windows")]
 impl Request for ClearCameraUses {
-    type Answer = Vec<CameraUse>;
+    type Answer = Result<CameraUseReport, CameraUsesNotCleared>;
 
     async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
         client.clear_camera_uses(context::current()).await
     }
 
     fn deliver(self, outcome: Result<Self::Answer, Unavailable>, updates: &UpdateSender) {
-        report_camera_uses(updates, outcome);
-    }
-}
-
-/// Hand the camera uses to the runtime. Without an agent the last list stays: the
-/// next read replaces it.
-#[cfg(target_os = "windows")]
-fn report_camera_uses(updates: &UpdateSender, outcome: Result<Vec<CameraUse>, Unavailable>) {
-    if let Ok(uses) = outcome {
-        let _ = updates.send(GuiUpdate::CameraUses(uses));
+        // Without an agent nothing was cleared either.
+        let cleared = outcome.unwrap_or(Err(CameraUsesNotCleared));
+        let _ = updates.send(GuiUpdate::CameraUsesCleared(cleared));
     }
 }
 

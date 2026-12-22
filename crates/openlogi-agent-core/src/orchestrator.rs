@@ -791,6 +791,14 @@ pub struct Orchestrator {
     camera_use: Arc<CameraUseLog>,
 }
 
+/// The pointer context an orchestrator starts with, before the hook reports one.
+fn unknown_pointer_context() -> openlogi_hook::PointerContext {
+    openlogi_hook::PointerContext {
+        app: None,
+        target: openlogi_hook::PointerTarget::Unavailable,
+    }
+}
+
 /// The virtual camera feed an orchestrator starts with: no camera, no viewers
 /// and no images, so it never opens anything.
 fn idle_virtual_camera() -> Arc<VirtualCameraFeed> {
@@ -996,10 +1004,7 @@ impl Orchestrator {
             devices: Vec::new(),
             current: 0,
             current_app: None,
-            pointer_context: openlogi_hook::PointerContext {
-                app: None,
-                target: openlogi_hook::PointerTarget::Unavailable,
-            },
+            pointer_context: unknown_pointer_context(),
             inventory: InventoryState::Pending,
             forced_reapply: ForcedReapply::default(),
             capture_route_generations: HashMap::new(),

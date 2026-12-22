@@ -20,12 +20,12 @@ use openlogi_core::config::{
     PlaceholderFallback, PrivacySettings, VirtualCameraSettings,
 };
 use openlogi_hook::{CameraPermission, CameraSourceState};
-use openlogi_ipc::{CameraUse, CameraUseEnd};
+use openlogi_ipc::{CameraUse, CameraUseEnd, CameraWatch};
 
 use super::AppState;
 use crate::state::{
-    CameraPermissionRequest, CameraRow, CameraStatus, ChoiceStatus, ImageFile, MicrophoneRow,
-    MicrophoneStatus, StateEvents, camera_rows, microphone_rows,
+    CameraPermissionRequest, CameraRow, CameraStatus, CameraUseList, CameraUsesView, ChoiceStatus,
+    ImageFile, MicrophoneRow, MicrophoneStatus, StateEvents, camera_rows, microphone_rows,
 };
 use crate::ui::components::control_button;
 
@@ -53,8 +53,8 @@ struct PrivacyView {
     source: CameraSourceState,
     /// Whether the chosen placeholder image is on disk, as the last check found it.
     image_file: Option<ImageFile>,
-    /// The camera uses the agent recorded, newest first.
-    camera_uses: Vec<CameraUse>,
+    /// The camera uses the agent recorded.
+    camera_uses: CameraUsesView,
 }
 
 impl PrivacyView {
@@ -68,7 +68,7 @@ impl PrivacyView {
                 camera_access: CameraPermission::default(),
                 source: CameraSourceState::NotInstalled,
                 image_file: None,
-                camera_uses: Vec::new(),
+                camera_uses: CameraUsesView::default(),
             },
             |state| {
                 let privacy = state.app_settings().privacy.clone();
@@ -82,7 +82,7 @@ impl PrivacyView {
                     camera_access: state.camera_access().clone(),
                     source: state.camera_source(),
                     image_file: state.placeholder_image_file(),
-                    camera_uses: state.camera_uses().to_vec(),
+                    camera_uses: state.camera_uses().clone(),
                     privacy,
                 }
             },
@@ -464,7 +464,7 @@ where
 
 /// The "Camera use" group: the switch, and below it the recorded uses. They stay
 /// listed while the switch is off, so they can still be read and cleared.
-fn camera_use_group(uses: &[CameraUse]) -> SettingGroup {
+fn camera_use_group(view: &CameraUsesView) -> SettingGroup {
     let mut group = SettingGroup::new()
         .title(tr!("privacy.camera_use"))
         .item(switch_item(
@@ -474,8 +474,8 @@ fn camera_use_group(uses: &[CameraUse]) -> SettingGroup {
             |privacy| privacy.camera_use,
             AppState::commit_privacy_camera_use,
         ))
-        .item(camera_use_list_item(uses));
-    for (index, camera_use) in uses.iter().enumerate() {
+        .item(camera_use_list_item(view));
+    for (index, camera_use) in view.uses().iter().enumerate() {
         group = group.item(camera_use_item(index, camera_use));
     }
     group
@@ -483,8 +483,9 @@ fn camera_use_group(uses: &[CameraUse]) -> SettingGroup {
 
 /// The heading row of the recorded uses, with the button that clears them. The button
 /// works only when a use ended, because a use that goes on stays listed.
-fn camera_use_list_item(uses: &[CameraUse]) -> SettingItem {
-    let nothing_to_clear = uses
+fn camera_use_list_item(view: &CameraUsesView) -> SettingItem {
+    let nothing_to_clear = view
+        .uses()
         .iter()
         .all(|camera_use| camera_use.ended == CameraUseEnd::InUse);
     let item = SettingItem::new(
@@ -500,10 +501,27 @@ fn camera_use_list_item(uses: &[CameraUse]) -> SettingItem {
                 )
         }),
     );
-    if uses.is_empty() {
-        item.description(tr!("privacy.camera_use_empty"))
-    } else {
-        item
+    match camera_use_list_note(view) {
+        Some(note) => item.description(note),
+        None => item,
+    }
+}
+
+/// What the heading row says about the list: first what went wrong, then that it is
+/// empty.
+fn camera_use_list_note(view: &CameraUsesView) -> Option<SharedString> {
+    match &view.list {
+        CameraUseList::Unavailable => Some(tr!("privacy.camera_use_unavailable")),
+        CameraUseList::Unread | CameraUseList::Read(_) if view.clear_failed => {
+            Some(tr!("privacy.camera_use_clear_failed"))
+        }
+        CameraUseList::Read(report) if report.watch == CameraWatch::Unavailable => {
+            Some(tr!("privacy.camera_use_unwatched"))
+        }
+        CameraUseList::Read(report) if report.uses.is_empty() => {
+            Some(tr!("privacy.camera_use_empty"))
+        }
+        CameraUseList::Unread | CameraUseList::Read(_) => None,
     }
 }
 
@@ -997,16 +1015,17 @@ mod tests {
         CameraConnection, CameraPermission, CameraPower, CameraSourceState, ElevatedRun,
         Microphone, MicrophoneConnection, MuteState, SystemCamera, camera_key,
     };
-    use openlogi_ipc::{CameraUse, CameraUseEnd};
+    use openlogi_ipc::{CameraUse, CameraUseEnd, CameraUseReport, CameraWatch};
 
     use super::super::{SettingsPage, SettingsView};
     use super::{
-        camera_use_description, is_supported_image, shows_image, virtual_camera_description,
+        camera_use_description, camera_use_list_note, is_supported_image, shows_image,
+        virtual_camera_description,
     };
     use crate::services::assets::AssetResolver;
     use crate::services::i18n::LOCALE_LOCK;
     use crate::state::tests::system_cameras::FakeRunner;
-    use crate::state::{AppState, Sources};
+    use crate::state::{AppState, CameraUseList, CameraUsesView, Sources};
 
     /// A camera read that finds nothing, so no test reads the real devices.
     fn no_cameras() -> (Vec<SystemCamera>, CameraPermission) {
@@ -1151,6 +1170,56 @@ mod tests {
         }
     }
 
+    fn report(uses: Vec<CameraUse>) -> CameraUseReport {
+        CameraUseReport {
+            watch: CameraWatch::Watching,
+            uses,
+        }
+    }
+
+    /// The heading row tells an empty list from one that could not be read, watched or
+    /// cleared.
+    #[test]
+    fn the_camera_use_heading_says_what_went_wrong() {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        rust_i18n::set_locale("en");
+        let note = |list, clear_failed| {
+            camera_use_list_note(&CameraUsesView { list, clear_failed })
+                .map(|note| note.to_string())
+        };
+        let used = report(vec![camera_use(None, CameraUseEnd::InUse)]);
+        let unwatched = CameraUseReport {
+            watch: CameraWatch::Unavailable,
+            ..used.clone()
+        };
+        assert_eq!(note(CameraUseList::Unread, false), None);
+        assert_eq!(note(CameraUseList::Read(used.clone()), false), None);
+        for (list, clear_failed, expected) in [
+            (
+                CameraUseList::Read(report(Vec::new())),
+                false,
+                "No use recorded yet",
+            ),
+            (
+                CameraUseList::Unavailable,
+                true,
+                "The list cannot be read right now",
+            ),
+            (
+                CameraUseList::Read(unwatched),
+                false,
+                "Windows is not reporting camera use, so new uses are not listed",
+            ),
+            (
+                CameraUseList::Read(used),
+                true,
+                "The list could not be cleared. Try again.",
+            ),
+        ] {
+            assert_eq!(note(list, clear_failed).as_deref(), Some(expected));
+        }
+    }
+
     /// Each recorded use gets a row, the switch turns the setting on, and clearing
     /// asks the agent instead of emptying the list by itself.
     #[gpui::test]
@@ -1168,7 +1237,9 @@ mod tests {
             camera_use(None, CameraUseEnd::At(1_766_400_060)),
         ];
         visual.update(|window, cx| {
-            AppState::apply(cx, |state| state.set_camera_uses(uses.clone()));
+            AppState::apply(cx, |state| {
+                state.set_camera_uses(Some(report(uses.clone())))
+            });
             window.draw(cx).clear(cx);
         });
         assert!(visual.debug_bounds("privacy-camera-use-0").is_some());
@@ -1182,7 +1253,7 @@ mod tests {
         visual.update(|_, cx| {
             let state = AppState::try_read(cx).expect("the state is installed");
             assert!(state.app_settings().privacy.camera_use);
-            assert_eq!(state.camera_uses(), uses.as_slice());
+            assert_eq!(state.camera_uses().uses(), uses);
         });
     }
 

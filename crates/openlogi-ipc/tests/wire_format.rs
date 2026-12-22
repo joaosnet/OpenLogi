@@ -57,13 +57,13 @@ use openlogi_core::hid::{
 use openlogi_ipc::{
     ActionRingCommandError, ActionRingInvocation, ActionRingPresentation, AgentRequest,
     AgentResponse, AgentSnapshot, AgentStatus, BacklightObservation, CameraUse, CameraUseEnd,
-    ChosenLight, ClientKind, ConfigReloadError, FlowIdentity, FlowLinkState, FlowPairTarget,
-    FlowPairingCommandError, FlowPairingFailure, FlowPairingPeer, FlowPairingPhase, FlowPeerStatus,
-    FlowPlatform, FlowStatus, ForegroundApps, FoundDevice, Identity, InventoryHealth,
-    LockKeyChange, LockKeyObservation, MonitorEvent, Notice, NoticeKind, NoticeObservation,
-    Observation, ObservedLight, PROTOCOL_VERSION, PairingCommandError, PairingFailure,
-    PairingPhase, PairingUpdate, RingObservation, SavedConfig, SavedConfigVerdict, SecureInput,
-    VirtualKeyboardStatus,
+    CameraUseReport, CameraUsesNotCleared, CameraWatch, ChosenLight, ClientKind, ConfigReloadError,
+    FlowIdentity, FlowLinkState, FlowPairTarget, FlowPairingCommandError, FlowPairingFailure,
+    FlowPairingPeer, FlowPairingPhase, FlowPeerStatus, FlowPlatform, FlowStatus, ForegroundApps,
+    FoundDevice, Identity, InventoryHealth, LockKeyChange, LockKeyObservation, MonitorEvent,
+    Notice, NoticeKind, NoticeObservation, Observation, ObservedLight, PROTOCOL_VERSION,
+    PairingCommandError, PairingFailure, PairingPhase, PairingUpdate, RingObservation, SavedConfig,
+    SavedConfigVerdict, SecureInput, VirtualKeyboardStatus,
 };
 use succession::{Compat, Run};
 
@@ -596,14 +596,23 @@ fn camera_uses() {
         started: 1,
         ended,
     };
-    assert_wire(
-        &vec![
+    let report = CameraUseReport {
+        watch: CameraWatch::Watching,
+        uses: vec![
             camera_use(Some("Zoom"), CameraUseEnd::InUse),
             camera_use(None, CameraUseEnd::At(9)),
             camera_use(None, CameraUseEnd::Unknown),
         ],
-        "0301045a6f6f6d0343616d0100000343616d010109000343616d0102",
+    };
+    assert_wire(
+        &report,
+        "020301045a6f6f6d0343616d0100000343616d010109000343616d0102",
     );
+    assert_wire(&CameraWatch::Off, "00");
+    assert_wire(&CameraWatch::Starting, "01");
+    assert_wire(&CameraWatch::Unavailable, "03");
+    let refused: Result<CameraUseReport, CameraUsesNotCleared> = Err(CameraUsesNotCleared);
+    assert_wire(&refused, "01");
 }
 
 /// The overlay long-polls the lock-key indicator by generation; it carries

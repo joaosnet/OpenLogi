@@ -162,10 +162,13 @@ optional physical device key.
     are off
   - `keep_after_restart` (default `true`): what OpenLogi turned off stays off
     after the computer restarts
-  - `camera_use` (default `false`): show a notice when a program starts a camera, and
-    record it in `camera-use.json` in the agent's state directory (the 50 most recent
-    uses: program, camera, start and end). Nothing leaves the computer. Windows only.
-    Cameras that exist only as an old-style DirectShow filter are not seen.
+  - `camera_use` (default `false`): show a notice when a program starts taking
+    pictures or video with a camera, even one photo, and record it in
+    `camera-use.json` in the agent's state directory (the 50 most recent uses:
+    program, camera, start and end). Nothing leaves the computer. Windows only.
+    A program that only opens the camera is not recorded, and one that starts it
+    again within a second continues the same use. Cameras that exist only as an
+    old-style DirectShow filter are not seen.
 - `[app_settings.privacy.virtual_camera]` (Windows 11 only) sets up the OpenLogi
   Camera, a virtual camera that other apps can use in place of the real one:
   - `enabled` (default `false`)
