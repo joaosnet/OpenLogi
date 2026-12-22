@@ -81,6 +81,10 @@ pub enum CameraError {
     /// A Windows call failed.
     #[error("the Windows camera call failed: {0}")]
     Os(String),
+    /// Several switch tasks were refused. Each entry is one task's failure, in
+    /// the order the tasks were attempted; every task was attempted.
+    #[error("{}", .0.join("; "))]
+    TaskFailures(Vec<String>),
 }
 
 /// Every physical camera connected now. Empty off Windows or on failure.
@@ -159,6 +163,26 @@ pub fn remove_camera_switching() -> Result<(), CameraError> {
     }
     #[cfg(not(target_os = "windows"))]
     {
+        Err(CameraError::Unsupported)
+    }
+}
+
+/// Deletes the off and on switch tasks of the listed cameras only, leaving other
+/// tasks and the folder alone. Used to undo an allow that failed part-way. Needs
+/// administrator rights. A missing folder counts as success.
+///
+/// # Errors
+///
+/// Fails off Windows, or when Windows refuses to delete a task. Every task is
+/// tried before the first error is returned.
+pub fn forget_camera_switching(cameras: &[String]) -> Result<(), CameraError> {
+    #[cfg(target_os = "windows")]
+    {
+        camera_tasks::forget(cameras)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = cameras;
         Err(CameraError::Unsupported)
     }
 }

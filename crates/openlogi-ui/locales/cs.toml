@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "Příposlech není dostupný, když js
 sidetone_unsupported = "Tato sluchátka nehlásí podporu nastavitelného příposlechu."
 
 [privacy]
-title = "Mikrofon a kamera"
+title = "Soukromí"
 microphones = "Mikrofony"
 mute = "Ztlumit"
 all_microphones = "Všechny mikrofony"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Potřeba k vypnutí kamer a vytvoření Kamery OpenL
 camera_permission_given = "Slouží jen k vypínání kamer a pro Kameru OpenLogi."
 allow = "Povolit…"
 remove = "Odebrat…"
-when_camera_off = "Když je kamera vypnutá"
+when_camera_off = "Vypnutá kamera"
 virtual_camera = "Kamera OpenLogi"
 virtual_camera_description = "Ve hovoru vyberte „Kamera OpenLogi“. Když se kamera vypne, ostatní uvidí obrázek nastavený zde."
 virtual_camera_needs_windows_11 = "Vyžaduje Windows 11."

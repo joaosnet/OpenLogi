@@ -33,11 +33,14 @@ use windows_sys::Win32::System::Pipes::{
 };
 
 /// Who may open the pipe: the owner (the agent's user), the local service
-/// account and the local system. The owner gets `0x4`, FILE_CREATE_PIPE_INSTANCE,
-/// which is all it needs to create further instances; `GA` here would let any
-/// program running as the same user read the camera. The value is to be
-/// confirmed in the real pipe test, which cannot be run here.
-const PIPE_SDDL: &str = "D:P(A;;0x4;;;OW)(A;;GR;;;LS)(A;;GR;;;SY)";
+/// account and the local system. Creating a further instance of an existing pipe
+/// checks the owner's ACE for FILE_CREATE_PIPE_INSTANCE (`0x4`) together with the
+/// access the server asks for on its handle (for `PIPE_ACCESS_OUTBOUND`, write
+/// and SYNCHRONIZE). With only `0x4` the second `CreateNamedPipeW` failed with
+/// ERROR_ACCESS_DENIED for the owner. `FW` (FILE_GENERIC_WRITE) carries both
+/// rights and no read-data right, so the owner cannot read the camera; `GA`
+/// would let any program running as the same user read it.
+const PIPE_SDDL: &str = "D:P(A;;FW;;;OW)(A;;GR;;;LS)(A;;GR;;;SY)";
 /// Pipe instances, one thread each; a fifth viewer waits until one leaves.
 const MAX_VIEWERS: u32 = 4;
 /// Largest single `WriteFile` call, so a frame goes out in a few pieces.
@@ -262,7 +265,7 @@ impl PipeSink {
 /// created (the name is taken, for instance), this logs one warning and the sink
 /// keeps no viewers.
 fn start_pipes(registry: &Arc<Registry>) {
-    match create_instances() {
+    match create_instances(PIPE_NAME) {
         Ok(pipes) => {
             for pipe in pipes {
                 let registry = Arc::clone(registry);
@@ -294,8 +297,8 @@ impl FrameSink for PipeSink {
 /// Create the first pipe instance (which must be the first one of this name),
 /// then the rest. A failure on the first is an error; on a later one, the
 /// instances made so far are kept.
-fn create_instances() -> io::Result<Vec<Pipe>> {
-    let name: Vec<u16> = PIPE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
+fn create_instances(pipe_name: &str) -> io::Result<Vec<Pipe>> {
+    let name: Vec<u16> = pipe_name.encode_utf16().chain(std::iter::once(0)).collect();
     let sddl: Vec<u16> = PIPE_SDDL.encode_utf16().chain(std::iter::once(0)).collect();
     let descriptor = Descriptor::from_sddl(&sddl)?;
     let attributes = SECURITY_ATTRIBUTES {
@@ -401,6 +404,49 @@ fn write_all(pipe: HANDLE, mut bytes: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, GENERIC_READ};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, OPEN_EXISTING};
+
+    /// A pipe name no other process uses, so the real pipe name is never touched.
+    fn test_pipe_name(suffix: &str) -> String {
+        format!(
+            r"\\.\pipe\openlogi-camera-feed-test-{}-{suffix}",
+            std::process::id()
+        )
+    }
+
+    #[test]
+    fn all_viewer_instances_are_created_with_the_real_sddl() {
+        let pipes = create_instances(&test_pipe_name("instances")).expect("the first instance");
+        assert_eq!(pipes.len(), MAX_VIEWERS as usize);
+    }
+
+    #[test]
+    fn a_same_user_client_cannot_open_the_pipe_for_reading() {
+        let name = test_pipe_name("privacy");
+        let _pipes = create_instances(&name).expect("the first instance");
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: `wide` is NUL-terminated UTF-16 and lives for the call; no security
+        // attributes or template handle are given.
+        let client = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_READ,
+                0,
+                null_mut(),
+                OPEN_EXISTING,
+                0,
+                null_mut(),
+            )
+        };
+        if client != INVALID_HANDLE_VALUE {
+            // SAFETY: `client` was just returned by CreateFileW and is closed once, here.
+            unsafe { CloseHandle(client) };
+            panic!("a same-user client opened the pipe for reading");
+        }
+        let denied = i32::try_from(ERROR_ACCESS_DENIED).ok();
+        assert_eq!(io::Error::last_os_error().raw_os_error(), denied);
+    }
 
     fn packet_sequence(packet: &[u8]) -> u64 {
         let header: [u8; HEADER_BYTES] = packet[..HEADER_BYTES].try_into().expect("a whole header");

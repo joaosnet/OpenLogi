@@ -4,12 +4,22 @@
 //! starts this mode elevated, once, and the process answers and exits before
 //! the agent starts anything: no log file, no single-instance lock, no config,
 //! no runtime.
+//!
+//! The answer is an exit code plus a result file at `<Program Files>\OpenLogi\
+//! camera-permission.log` (see `write_camera_report` in `openlogi_hook`). An
+//! elevated run deletes the old file when it starts and writes a new one only
+//! when a step failed: one tab-separated line per failure, `<verb>\t<step>\t<OS
+//! error text>`, where the step is `tasks`, `source` or `rollback`. A run that
+//! succeeds leaves no file. A run that is not elevated changes nothing and writes
+//! nothing; its exit code says so. The GUI reads the file only after a non-zero
+//! exit, so the reason a request failed is kept.
 
 use std::path::{Path, PathBuf};
 
 use openlogi_hook::{
-    CameraSourceState, allow_camera_switching, camera_source_state, install_camera_source,
-    remove_camera_source, remove_camera_switching, system_cameras,
+    CameraError, CameraSourceState, allow_camera_switching, camera_permission, camera_source_state,
+    forget_camera_switching, install_camera_source, remove_camera_source, remove_camera_switching,
+    system_cameras, write_camera_report,
 };
 
 /// The subcommand word that selects this mode.
@@ -20,12 +30,17 @@ const SOURCE_DLL_NAME: &str = "openlogi_camera_source.dll";
 
 /// Exit code: the request succeeded.
 const EXIT_OK: i32 = 0;
-/// Exit code: the operating system refused the change.
-const EXIT_FAILED: i32 = 1;
 /// Exit code: the arguments name no known verb.
 const EXIT_INVALID: i32 = 2;
 /// Exit code: the process is not elevated, so nothing was changed.
 const EXIT_NOT_ELEVATED: i32 = 3;
+/// Exit code: registering the switch tasks failed. Nothing new is left behind.
+const EXIT_TASKS_FAILED: i32 = 4;
+/// Exit code: the tasks were registered but the camera source did not install.
+/// The tasks this run added were removed again.
+const EXIT_SOURCE_FAILED: i32 = 5;
+/// Exit code: removal failed for both the switch tasks and the camera source.
+const EXIT_BOTH_FAILED: i32 = 6;
 
 /// What the elevated helper was asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,23 +85,31 @@ pub fn answer_if_asked() -> Option<i32> {
 
 /// The side effects one request can have, behind a seam so the decisions can be
 /// tested without touching the registry, the task scheduler or the file system.
+/// Failing steps return the Windows error text.
 trait Steps {
     /// Whether the process runs elevated.
     fn is_elevated(&self) -> bool;
     /// The instance ids of the cameras listed now.
     fn camera_ids(&self) -> Vec<String>;
-    /// Registers the switch tasks of `ids`. `true` on success.
-    fn allow_tasks(&self, ids: &[String]) -> bool;
-    /// Removes the switch tasks OpenLogi registered. `true` on success.
-    fn remove_tasks(&self) -> bool;
+    /// Whether the switch tasks of `id` are already registered.
+    fn is_permitted(&self, id: &str) -> bool;
+    /// Registers the switch tasks of `ids`. Every refused task is one entry of the
+    /// error, so each becomes its own report line.
+    fn allow_tasks(&self, ids: &[String]) -> Result<(), Vec<String>>;
+    /// Deletes the switch tasks of `ids` only.
+    fn forget_tasks(&self, ids: &[String]) -> Result<(), String>;
+    /// Removes every switch task OpenLogi registered.
+    fn remove_tasks(&self) -> Result<(), String>;
     /// Whether the camera source is supported and installed.
     fn source_state(&self) -> CameraSourceState;
     /// The camera source DLL next to the agent, when it exists.
     fn source_dll(&self) -> Option<PathBuf>;
-    /// Installs the camera source from `dll`. `true` on success.
-    fn install_source(&self, dll: &Path) -> bool;
-    /// Removes the camera source. `true` on success.
-    fn remove_source(&self) -> bool;
+    /// Installs the camera source from `dll`.
+    fn install_source(&self, dll: &Path) -> Result<(), String>;
+    /// Removes the camera source.
+    fn remove_source(&self) -> Result<(), String>;
+    /// Replaces the result file with `lines`. No lines removes the file.
+    fn write_report(&self, lines: &[String]);
 }
 
 /// The real side effects.
@@ -104,12 +127,23 @@ impl Steps for Machine {
             .collect()
     }
 
-    fn allow_tasks(&self, ids: &[String]) -> bool {
-        allow_camera_switching(ids).is_ok()
+    fn is_permitted(&self, id: &str) -> bool {
+        camera_permission().covers(id)
     }
 
-    fn remove_tasks(&self) -> bool {
-        remove_camera_switching().is_ok()
+    fn allow_tasks(&self, ids: &[String]) -> Result<(), Vec<String>> {
+        allow_camera_switching(ids).map_err(|error| match error {
+            CameraError::TaskFailures(failures) => failures,
+            other => vec![other.to_string()],
+        })
+    }
+
+    fn forget_tasks(&self, ids: &[String]) -> Result<(), String> {
+        forget_camera_switching(ids).map_err(|error| error.to_string())
+    }
+
+    fn remove_tasks(&self) -> Result<(), String> {
+        remove_camera_switching().map_err(|error| error.to_string())
     }
 
     fn source_state(&self) -> CameraSourceState {
@@ -122,16 +156,24 @@ impl Steps for Machine {
         dll.is_file().then_some(dll)
     }
 
-    fn install_source(&self, dll: &Path) -> bool {
-        install_camera_source(openlogi_camera_feed::SOURCE_CLSID, dll).is_ok()
+    fn install_source(&self, dll: &Path) -> Result<(), String> {
+        install_camera_source(openlogi_camera_feed::SOURCE_CLSID, dll)
+            .map_err(|error| error.to_string())
     }
 
-    fn remove_source(&self) -> bool {
-        remove_camera_source(openlogi_camera_feed::SOURCE_CLSID).is_ok()
+    fn remove_source(&self) -> Result<(), String> {
+        remove_camera_source(openlogi_camera_feed::SOURCE_CLSID).map_err(|error| error.to_string())
+    }
+
+    fn write_report(&self, lines: &[String]) {
+        // The GUI treats a missing or stale file as "no details"; there is no
+        // better place to report a failure to write it, so the error is dropped.
+        let _ = write_camera_report(lines);
     }
 }
 
-/// Carries out one request against `steps` and returns its exit code.
+/// Carries out one request against `steps`, writes the result file, and returns
+/// the exit code. A run that is not elevated returns before touching the file.
 fn answer_with(request: Request, steps: &impl Steps) -> i32 {
     if request == Request::Invalid {
         return EXIT_INVALID;
@@ -139,42 +181,112 @@ fn answer_with(request: Request, steps: &impl Steps) -> i32 {
     if !steps.is_elevated() {
         return EXIT_NOT_ELEVATED;
     }
-    let succeeded = match request {
-        Request::Allow => allow_everything(steps),
-        Request::AllowCamera(id) => steps.allow_tasks(std::slice::from_ref(&id)),
+    // An old result file never describes this request: it is removed first, and
+    // written again below only when a step fails.
+    steps.write_report(&[]);
+    let (lines, code) = match request {
+        Request::Allow => {
+            let ids = steps.camera_ids();
+            allow_request(steps, "allow", &ids, true)
+        }
+        Request::AllowCamera(id) => {
+            allow_request(steps, "allow-camera", std::slice::from_ref(&id), false)
+        }
         Request::Remove => remove_everything(steps),
         Request::Invalid => return EXIT_INVALID,
     };
-    if succeeded { EXIT_OK } else { EXIT_FAILED }
+    steps.write_report(&lines);
+    code
 }
 
-/// Registers the switch tasks, then installs the camera source when it is
-/// supported and its DLL ships next to the agent. A failed install does not undo
-/// the tasks, but the whole request still fails.
-fn allow_everything(steps: &impl Steps) -> bool {
-    let ids = steps.camera_ids();
-    let tasks = steps.allow_tasks(&ids);
-    let source = install_source_if_shipped(steps);
-    tasks && source
+/// One line of the result file.
+fn report_line(verb: &str, step: &str, error: &str) -> String {
+    format!("{verb}\t{step}\t{error}")
+}
+
+/// Registers the switch tasks of `ids`, then (when `with_source`) installs the
+/// camera source.
+///
+/// Rollback rule: a failed allow leaves nothing new behind. The switch tasks of
+/// an id are removed again when this request was the one that registered them,
+/// meaning the id was not permitted before the run. A camera source that was
+/// installed before the run stays. A camera source this run installed is removed
+/// again when its install fails. A failed rollback is reported as a `rollback`
+/// line, and the exit code still names the step that failed first.
+fn allow_request(
+    steps: &impl Steps,
+    verb: &str,
+    ids: &[String],
+    with_source: bool,
+) -> (Vec<String>, i32) {
+    let new_ids: Vec<String> = ids
+        .iter()
+        .filter(|id| !steps.is_permitted(id))
+        .cloned()
+        .collect();
+    let source_before = steps.source_state() == CameraSourceState::Installed;
+    let mut lines = Vec::new();
+
+    if let Err(failures) = steps.allow_tasks(ids) {
+        for failure in &failures {
+            lines.push(report_line(verb, "tasks", failure));
+        }
+        roll_back_tasks(steps, verb, &new_ids, &mut lines);
+        return (lines, EXIT_TASKS_FAILED);
+    }
+    if with_source && let Err(error) = install_source_if_shipped(steps) {
+        lines.push(report_line(verb, "source", &error));
+        if !source_before && let Err(error) = steps.remove_source() {
+            lines.push(report_line(verb, "rollback", &error));
+        }
+        roll_back_tasks(steps, verb, &new_ids, &mut lines);
+        return (lines, EXIT_SOURCE_FAILED);
+    }
+    (lines, EXIT_OK)
+}
+
+/// Deletes the switch tasks that this request registered. Nothing to delete is
+/// success, and a failure is reported as a `rollback` line.
+fn roll_back_tasks(steps: &impl Steps, verb: &str, new_ids: &[String], lines: &mut Vec<String>) {
+    if new_ids.is_empty() {
+        return;
+    }
+    if let Err(error) = steps.forget_tasks(new_ids) {
+        lines.push(report_line(verb, "rollback", &error));
+    }
 }
 
 /// Installs the camera source when the system supports it and the DLL exists.
 /// Nothing to install counts as success.
-fn install_source_if_shipped(steps: &impl Steps) -> bool {
+fn install_source_if_shipped(steps: &impl Steps) -> Result<(), String> {
     if steps.source_state() == CameraSourceState::Unsupported {
-        return true;
+        return Ok(());
     }
-    steps
-        .source_dll()
-        .is_none_or(|dll| steps.install_source(&dll))
+    match steps.source_dll() {
+        Some(dll) => steps.install_source(&dll),
+        None => Ok(()),
+    }
 }
 
 /// Removes the switch tasks and the camera source. Both are attempted even when
-/// the first fails.
-fn remove_everything(steps: &impl Steps) -> bool {
+/// the first fails. The exit code names which of the two failed.
+fn remove_everything(steps: &impl Steps) -> (Vec<String>, i32) {
+    let mut lines = Vec::new();
     let tasks = steps.remove_tasks();
+    if let Err(error) = &tasks {
+        lines.push(report_line("remove", "tasks", error));
+    }
     let source = steps.remove_source();
-    tasks && source
+    if let Err(error) = &source {
+        lines.push(report_line("remove", "source", error));
+    }
+    let code = match (tasks.is_err(), source.is_err()) {
+        (false, false) => EXIT_OK,
+        (true, false) => EXIT_TASKS_FAILED,
+        (false, true) => EXIT_SOURCE_FAILED,
+        (true, true) => EXIT_BOTH_FAILED,
+    };
+    (lines, code)
 }
 
 #[cfg(test)]
@@ -185,21 +297,29 @@ mod tests {
     use openlogi_hook::CameraSourceState;
 
     use super::{
-        EXIT_FAILED, EXIT_INVALID, EXIT_NOT_ELEVATED, EXIT_OK, Request, Steps, answer_with, parse,
+        EXIT_BOTH_FAILED, EXIT_INVALID, EXIT_NOT_ELEVATED, EXIT_OK, EXIT_SOURCE_FAILED,
+        EXIT_TASKS_FAILED, Request, Steps, answer_with, parse,
     };
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
     }
 
-    /// Records every call and answers from its fields.
+    /// Records every call and answers from its fields. A `Some` error makes that
+    /// step fail with that text.
     struct Fake {
         elevated: bool,
         state: CameraSourceState,
         dll: Option<PathBuf>,
-        tasks_ok: bool,
-        source_ok: bool,
+        ids: Vec<String>,
+        permitted: Vec<String>,
+        allow_error: Vec<String>,
+        forget_error: Option<String>,
+        remove_tasks_error: Option<String>,
+        install_error: Option<String>,
+        remove_source_error: Option<String>,
         calls: RefCell<Vec<String>>,
+        report: RefCell<Vec<String>>,
     }
 
     impl Fake {
@@ -210,20 +330,40 @@ mod tests {
                 dll: Some(PathBuf::from(
                     r"C:\Program Files\OpenLogi\openlogi_camera_source.dll",
                 )),
-                tasks_ok: true,
-                source_ok: true,
+                ids: vec!["cam-1".to_owned()],
+                permitted: Vec::new(),
+                allow_error: Vec::new(),
+                forget_error: None,
+                remove_tasks_error: None,
+                install_error: None,
+                remove_source_error: None,
                 calls: RefCell::new(Vec::new()),
+                report: RefCell::new(Vec::new()),
             }
         }
 
-        fn log(&self, call: String) -> bool {
+        fn fresh() -> Self {
+            Self {
+                state: CameraSourceState::NotInstalled,
+                ..Self::ready()
+            }
+        }
+
+        fn log(&self, call: String) {
             self.calls.borrow_mut().push(call);
-            true
         }
 
         fn calls(&self) -> Vec<String> {
             self.calls.borrow().clone()
         }
+
+        fn report(&self) -> Vec<String> {
+            self.report.borrow().clone()
+        }
+    }
+
+    fn outcome(error: Option<&str>) -> Result<(), String> {
+        error.map_or(Ok(()), |text| Err(text.to_owned()))
     }
 
     impl Steps for Fake {
@@ -233,17 +373,33 @@ mod tests {
 
         fn camera_ids(&self) -> Vec<String> {
             self.log("ids".to_owned());
-            vec!["cam-1".to_owned()]
+            self.ids.clone()
         }
 
-        fn allow_tasks(&self, ids: &[String]) -> bool {
+        fn is_permitted(&self, id: &str) -> bool {
+            self.permitted.iter().any(|permitted| permitted == id)
+        }
+
+        fn allow_tasks(&self, ids: &[String]) -> Result<(), Vec<String>> {
             self.log(format!("allow:{}", ids.join(",")));
-            self.tasks_ok
+            if ids.is_empty() {
+                return Err(vec!["not a physical camera of this PC".to_owned()]);
+            }
+            if self.allow_error.is_empty() {
+                Ok(())
+            } else {
+                Err(self.allow_error.clone())
+            }
         }
 
-        fn remove_tasks(&self) -> bool {
+        fn forget_tasks(&self, ids: &[String]) -> Result<(), String> {
+            self.log(format!("forget:{}", ids.join(",")));
+            outcome(self.forget_error.as_deref())
+        }
+
+        fn remove_tasks(&self) -> Result<(), String> {
             self.log("remove-tasks".to_owned());
-            self.tasks_ok
+            outcome(self.remove_tasks_error.as_deref())
         }
 
         fn source_state(&self) -> CameraSourceState {
@@ -254,14 +410,18 @@ mod tests {
             self.dll.clone()
         }
 
-        fn install_source(&self, dll: &Path) -> bool {
+        fn install_source(&self, dll: &Path) -> Result<(), String> {
             self.log(format!("install:{}", dll.display()));
-            self.source_ok
+            outcome(self.install_error.as_deref())
         }
 
-        fn remove_source(&self) -> bool {
+        fn remove_source(&self) -> Result<(), String> {
             self.log("remove-source".to_owned());
-            self.source_ok
+            outcome(self.remove_source_error.as_deref())
+        }
+
+        fn write_report(&self, lines: &[String]) {
+            *self.report.borrow_mut() = lines.to_vec();
         }
     }
 
@@ -311,7 +471,7 @@ mod tests {
 
     #[test]
     fn allow_registers_the_tasks_and_installs_the_shipped_source() {
-        let fake = Fake::ready();
+        let fake = Fake::fresh();
         assert_eq!(answer_with(Request::Allow, &fake), EXIT_OK);
         assert_eq!(
             fake.calls(),
@@ -324,6 +484,7 @@ mod tests {
                 ),
             ]
         );
+        assert!(fake.report().is_empty(), "a success leaves an empty report");
     }
 
     #[test]
@@ -344,7 +505,7 @@ mod tests {
     fn allow_skips_the_install_when_no_dll_ships_next_to_the_agent() {
         let fake = Fake {
             dll: None,
-            ..Fake::ready()
+            ..Fake::fresh()
         };
         assert_eq!(answer_with(Request::Allow, &fake), EXIT_OK);
         assert!(
@@ -355,34 +516,131 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_install_keeps_the_tasks_but_fails_the_request() {
+    fn a_failed_task_registration_is_reported_with_its_os_text() {
         let fake = Fake {
-            source_ok: false,
-            ..Fake::ready()
+            allow_error: vec!["Access is denied. (0x80070005)".to_owned()],
+            ..Fake::fresh()
         };
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_FAILED);
-        assert!(fake.calls().contains(&"allow:cam-1".to_owned()));
+        assert_eq!(answer_with(Request::Allow, &fake), EXIT_TASKS_FAILED);
+        assert_eq!(
+            fake.report(),
+            vec!["allow\ttasks\tAccess is denied. (0x80070005)".to_owned()]
+        );
+        assert!(
+            fake.calls()
+                .iter()
+                .all(|call| !call.starts_with("install:")),
+            "the source is not touched when the tasks failed"
+        );
     }
 
     #[test]
-    fn a_failed_task_registration_fails_the_request() {
+    fn a_failed_task_registration_rolls_back_only_the_cameras_it_added() {
         let fake = Fake {
-            tasks_ok: false,
+            allow_error: vec!["denied".to_owned()],
+            permitted: vec!["cam-1".to_owned()],
+            ids: vec!["cam-1".to_owned(), "cam-2".to_owned()],
+            ..Fake::fresh()
+        };
+        assert_eq!(answer_with(Request::Allow, &fake), EXIT_TASKS_FAILED);
+        assert!(fake.calls().contains(&"forget:cam-2".to_owned()));
+        assert!(
+            fake.calls()
+                .iter()
+                .all(|call| !call.starts_with("forget:cam-1")),
+            "a camera that was already permitted keeps its tasks"
+        );
+        assert_eq!(fake.report(), vec!["allow\ttasks\tdenied".to_owned()]);
+    }
+
+    #[test]
+    fn a_failed_source_install_rolls_back_the_tasks_this_run_added() {
+        let fake = Fake {
+            install_error: Some("copy failed".to_owned()),
+            ..Fake::fresh()
+        };
+        assert_eq!(answer_with(Request::Allow, &fake), EXIT_SOURCE_FAILED);
+        assert!(
+            fake.calls().contains(&"forget:cam-1".to_owned()),
+            "tasks this run added are removed again"
+        );
+        assert!(fake.calls().contains(&"remove-source".to_owned()));
+        assert_eq!(fake.report(), vec!["allow\tsource\tcopy failed".to_owned()]);
+    }
+
+    #[test]
+    fn a_source_installed_before_the_run_stays_when_a_later_install_fails() {
+        let fake = Fake {
+            install_error: Some("copy failed".to_owned()),
             ..Fake::ready()
         };
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_FAILED);
+        assert_eq!(answer_with(Request::Allow, &fake), EXIT_SOURCE_FAILED);
+        assert!(
+            !fake.calls().contains(&"remove-source".to_owned()),
+            "the source was installed before this run"
+        );
+        assert!(fake.calls().contains(&"forget:cam-1".to_owned()));
+    }
+
+    #[test]
+    fn a_failed_rollback_is_reported_as_its_own_line() {
+        let fake = Fake {
+            allow_error: vec!["denied".to_owned()],
+            forget_error: Some("the task is busy".to_owned()),
+            ..Fake::fresh()
+        };
+        assert_eq!(answer_with(Request::Allow, &fake), EXIT_TASKS_FAILED);
+        assert_eq!(
+            fake.report(),
+            vec![
+                "allow\ttasks\tdenied".to_owned(),
+                "allow\trollback\tthe task is busy".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn zero_cameras_fail_the_tasks_step_and_skip_the_source() {
+        let fake = Fake {
+            ids: Vec::new(),
+            ..Fake::fresh()
+        };
+        assert_eq!(answer_with(Request::Allow, &fake), EXIT_TASKS_FAILED);
+        assert_eq!(
+            fake.report(),
+            vec!["allow\ttasks\tnot a physical camera of this PC".to_owned()]
+        );
+        assert!(
+            fake.calls()
+                .iter()
+                .all(|call| !call.starts_with("install:"))
+        );
     }
 
     #[test]
     fn allow_camera_registers_one_camera_and_leaves_the_source_alone() {
-        let fake = Fake::ready();
+        let fake = Fake::fresh();
         let request = Request::AllowCamera("USB\\VID_1".to_owned());
         assert_eq!(answer_with(request, &fake), EXIT_OK);
         assert_eq!(fake.calls(), vec!["allow:USB\\VID_1".to_owned()]);
     }
 
     #[test]
-    fn remove_attempts_both_steps_and_fails_if_either_does() {
+    fn a_failed_allow_camera_is_reported_under_its_own_verb() {
+        let fake = Fake {
+            allow_error: vec!["denied".to_owned()],
+            ..Fake::fresh()
+        };
+        let request = Request::AllowCamera("USB\\VID_1".to_owned());
+        assert_eq!(answer_with(request, &fake), EXIT_TASKS_FAILED);
+        assert_eq!(
+            fake.report(),
+            vec!["allow-camera\ttasks\tdenied".to_owned()]
+        );
+    }
+
+    #[test]
+    fn remove_attempts_both_steps_and_names_the_one_that_failed() {
         let fake = Fake::ready();
         assert_eq!(answer_with(Request::Remove, &fake), EXIT_OK);
         assert_eq!(
@@ -391,30 +649,86 @@ mod tests {
         );
 
         let tasks_fail = Fake {
-            tasks_ok: false,
+            remove_tasks_error: Some("denied".to_owned()),
             ..Fake::ready()
         };
-        assert_eq!(answer_with(Request::Remove, &tasks_fail), EXIT_FAILED);
+        assert_eq!(answer_with(Request::Remove, &tasks_fail), EXIT_TASKS_FAILED);
         assert!(tasks_fail.calls().contains(&"remove-source".to_owned()));
+        assert_eq!(
+            tasks_fail.report(),
+            vec!["remove\ttasks\tdenied".to_owned()]
+        );
 
         let source_fails = Fake {
-            source_ok: false,
+            remove_source_error: Some("in use".to_owned()),
             ..Fake::ready()
         };
-        assert_eq!(answer_with(Request::Remove, &source_fails), EXIT_FAILED);
+        assert_eq!(
+            answer_with(Request::Remove, &source_fails),
+            EXIT_SOURCE_FAILED
+        );
+
+        let both_fail = Fake {
+            remove_tasks_error: Some("denied".to_owned()),
+            remove_source_error: Some("in use".to_owned()),
+            ..Fake::ready()
+        };
+        assert_eq!(answer_with(Request::Remove, &both_fail), EXIT_BOTH_FAILED);
+        assert_eq!(
+            both_fail.report(),
+            vec![
+                "remove\ttasks\tdenied".to_owned(),
+                "remove\tsource\tin use".to_owned(),
+            ]
+        );
     }
 
     #[test]
-    fn an_unelevated_process_changes_nothing() {
+    fn an_unelevated_process_changes_nothing_and_writes_no_report() {
         let fake = Fake {
             elevated: false,
             ..Fake::ready()
         };
+        *fake.report.borrow_mut() = vec!["an earlier failure".to_owned()];
         assert_eq!(answer_with(Request::Allow, &fake), EXIT_NOT_ELEVATED);
         assert_eq!(answer_with(Request::Remove, &fake), EXIT_NOT_ELEVATED);
-        assert!(fake.calls().is_empty());
+        assert!(
+            fake.calls().is_empty(),
+            "nothing is changed without elevation"
+        );
+        assert_eq!(
+            fake.report(),
+            vec!["an earlier failure".to_owned()],
+            "the report is neither written nor removed without elevation"
+        );
     }
 
+    #[test]
+    fn an_elevated_run_clears_the_old_report_first() {
+        let fake = Fake::fresh();
+        *fake.report.borrow_mut() = vec!["an earlier failure".to_owned()];
+        assert_eq!(answer_with(Request::Allow, &fake), EXIT_OK);
+        assert!(fake.report().is_empty(), "a success leaves no report");
+    }
+
+    #[test]
+    fn every_refused_task_is_its_own_report_line() {
+        let fake = Fake {
+            allow_error: vec![
+                "cam-1-off: 0x80070005 Access is denied.".to_owned(),
+                "cam-1-on: 0x80070005 Access is denied.".to_owned(),
+            ],
+            ..Fake::fresh()
+        };
+        assert_eq!(answer_with(Request::Allow, &fake), EXIT_TASKS_FAILED);
+        assert_eq!(
+            fake.report(),
+            vec![
+                "allow\ttasks\tcam-1-off: 0x80070005 Access is denied.".to_owned(),
+                "allow\ttasks\tcam-1-on: 0x80070005 Access is denied.".to_owned(),
+            ]
+        );
+    }
     #[test]
     fn an_invalid_request_is_refused_before_anything_runs() {
         let fake = Fake::ready();

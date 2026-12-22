@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "El efecto local no está disponible mi
 sidetone_unsupported = "Estos auriculares no indican que admitan efecto local ajustable."
 
 [privacy]
-title = "Micrófono y cámara"
+title = "Privacidad"
 microphones = "Micrófonos"
 mute = "Silenciar"
 all_microphones = "Todos los micrófonos"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Necesario para desactivar cámaras y crear la Cámar
 camera_permission_given = "Solo se usa para desactivar cámaras y para la Cámara OpenLogi."
 allow = "Permitir…"
 remove = "Quitar…"
-when_camera_off = "Cuando la cámara está apagada"
+when_camera_off = "Cámara apagada"
 virtual_camera = "Cámara OpenLogi"
 virtual_camera_description = "Elige “Cámara OpenLogi” en tu llamada. Cuando la cámara se apaga, los demás ven la imagen configurada aquí."
 virtual_camera_needs_windows_11 = "Requiere Windows 11."

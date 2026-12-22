@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "Kuulokkeet eivät ole yhteydessä. Siv
 sidetone_unsupported = "Kuulokkeet eivät ilmoittaneet tukevansa säädettävää sivuääntä."
 
 [privacy]
-title = "Mikrofoni ja kamera"
+title = "Yksityisyys"
 microphones = "Mikrofonit"
 mute = "Mykistä"
 all_microphones = "Kaikki mikrofonit"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Tarvitaan kameroiden sammuttamiseen ja OpenLogi-kame
 camera_permission_given = "Käytetään vain kameroiden sammuttamiseen ja OpenLogi-kameraan."
 allow = "Salli…"
 remove = "Poista…"
-when_camera_off = "Kun kamera on pois päältä"
+when_camera_off = "Kamera pois"
 virtual_camera = "OpenLogi-kamera"
 virtual_camera_description = "Valitse puhelussa “OpenLogi-kamera”. Kun kamera sammuu, muut näkevät tässä asetetun kuvan."
 virtual_camera_needs_windows_11 = "Vaatii Windows 11:n."

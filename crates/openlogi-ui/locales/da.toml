@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "Sidetone er ikke tilgængelig, mens he
 sidetone_unsupported = "Dette headset oplyser ikke, at justerbar sidetone understøttes."
 
 [privacy]
-title = "Mikrofon og kamera"
+title = "Privatliv"
 microphones = "Mikrofoner"
 mute = "Gør lydløs"
 all_microphones = "Alle mikrofoner"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Bruges til at slukke kameraer og oprette OpenLogi Ca
 camera_permission_given = "Bruges kun til at slukke kameraer og til OpenLogi Camera."
 allow = "Tillad…"
 remove = "Fjern…"
-when_camera_off = "Når kameraet er slukket"
+when_camera_off = "Slukket kamera"
 virtual_camera = "OpenLogi Camera"
 virtual_camera_description = "Vælg “OpenLogi Camera” i dit opkald. Når kameraet slukkes, ser andre det billede, der er valgt her."
 virtual_camera_needs_windows_11 = "Kræver Windows 11."

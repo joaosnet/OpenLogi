@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "Самопрослуховування
 sidetone_unsupported = "Ця гарнітура не повідомила про підтримку регульованого самопрослуховування."
 
 [privacy]
-title = "Мікрофон і камера"
+title = "Приватність"
 microphones = "Мікрофони"
 mute = "Вимкнути звук"
 all_microphones = "Усі мікрофони"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Потрібен, щоб вимикати камер
 camera_permission_given = "Використовується лише для вимкнення камер і для Камери OpenLogi."
 allow = "Дозволити…"
 remove = "Видалити…"
-when_camera_off = "Коли камеру вимкнено"
+when_camera_off = "Камеру вимкнено"
 virtual_camera = "Камера OpenLogi"
 virtual_camera_description = "Виберіть «Камера OpenLogi» у дзвінку. Коли камеру вимкнено, інші бачать зображення, задане тут."
 virtual_camera_needs_windows_11 = "Потрібна Windows 11."

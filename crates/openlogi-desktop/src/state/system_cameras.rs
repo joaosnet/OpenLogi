@@ -11,7 +11,7 @@ use gpui::App;
 use openlogi_core::config::ChosenCamera;
 use openlogi_hook::{
     CameraConnection, CameraPermission, CameraSourceState, ElevateError, ElevatedRun, SystemCamera,
-    camera_permission, camera_source_state, run_elevated, system_cameras,
+    camera_permission, camera_source_state, read_camera_report, run_elevated, system_cameras,
 };
 use tracing::{debug, warn};
 
@@ -388,6 +388,12 @@ impl AppState {
         cx.spawn(async move |cx| {
             let outcome = run.await;
             debug!(?outcome, "camera permission change finished");
+            if let CameraRequestOutcome::ExitedWith(exit_code) = &outcome {
+                // The elevated agent writes the step that failed and the OS error text.
+                for line in read_camera_report() {
+                    warn!(exit_code, report = %line, "camera permission step failed");
+                }
+            }
             cx.update(|cx| {
                 AppState::update(cx, |state, _| state.finish_camera_request());
                 AppState::refresh_cameras(cx);

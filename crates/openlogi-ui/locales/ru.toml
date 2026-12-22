@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "Местный эффект недос
 sidetone_unsupported = "Гарнитура не сообщает о поддержке регулируемого местного эффекта."
 
 [privacy]
-title = "Микрофон и камера"
+title = "Приватность"
 microphones = "Микрофоны"
 mute = "Отключить звук"
 all_microphones = "Все микрофоны"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Нужно, чтобы выключать камер
 camera_permission_given = "Используется только для выключения камер и для Камеры OpenLogi."
 allow = "Разрешить…"
 remove = "Удалить…"
-when_camera_off = "Когда камера выключена"
+when_camera_off = "Камера выключена"
 virtual_camera = "Камера OpenLogi"
 virtual_camera_description = "Выберите «Камера OpenLogi» в звонке. Когда камера выключена, другие видят изображение, заданное здесь."
 virtual_camera_needs_windows_11 = "Требуется Windows 11."

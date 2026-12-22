@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "Kulaklık çevrimdışı olduğundan y
 sidetone_unsupported = "Bu kulaklık ayarlanabilir yan ton desteği bildirmiyor."
 
 [privacy]
-title = "Mikrofon ve kamera"
+title = "Gizlilik"
 microphones = "Mikrofonlar"
 mute = "Sessize al"
 all_microphones = "Tüm mikrofonlar"

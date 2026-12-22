@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "Sidetone is niet beschikbaar zolang de
 sidetone_unsupported = "Deze headset meldt geen ondersteuning voor instelbare sidetone."
 
 [privacy]
-title = "Microfoon en camera"
+title = "Privacy"
 microphones = "Microfoons"
 mute = "Dempen"
 all_microphones = "Alle microfoons"

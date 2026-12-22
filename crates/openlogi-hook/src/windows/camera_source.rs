@@ -85,7 +85,8 @@ pub(crate) fn install(clsid: &str, dll: &Path) -> Result<(), CameraError> {
 }
 
 /// Unregisters the camera source with class id `clsid`, then removes its DLL and the
-/// OpenLogi folders that are left empty. Missing items count as removed.
+/// OpenLogi folders that are left empty. Missing items count as removed. The camera
+/// report lives in the OpenLogi folder, so it is removed before that folder is.
 pub(crate) fn remove(clsid: &str) -> Result<(), CameraError> {
     check_clsid(clsid)?;
     let mut first = None;
@@ -96,6 +97,7 @@ pub(crate) fn remove(clsid: &str) -> Result<(), CameraError> {
                 std::fs::remove_file(target_dll(&program_files)),
                 std::fs::remove_file(retired_dll(&program_files)),
                 std::fs::remove_dir(camera_dir(&program_files)),
+                crate::elevate::write_camera_report(&[]),
                 std::fs::remove_dir(openlogi_dir(&program_files)),
             ];
             for step in steps {
@@ -179,7 +181,8 @@ fn delete_class_key(clsid: &str) -> Result<(), CameraError> {
 }
 
 /// The Program Files folder, from the Shell and never from an environment variable.
-fn program_files() -> Result<PathBuf, CameraError> {
+/// Shared with the camera report, which lives in the OpenLogi folder beneath it.
+pub(crate) fn program_files() -> Result<PathBuf, CameraError> {
     let mut folder: *mut u16 = ptr::null_mut();
     // SAFETY: `FOLDERID_ProgramFiles` is a static GUID; no user token is passed;
     // `folder` is a valid out pointer that the system fills on success.

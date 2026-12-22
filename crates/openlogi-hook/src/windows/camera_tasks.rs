@@ -247,7 +247,7 @@ pub(crate) fn allow(cameras: &[String]) -> Result<(), CameraError> {
         }
     }
     if tasks.is_empty() {
-        return Ok(());
+        return Err(CameraError::InvalidCamera);
     }
     task_registration::register_tasks(tasks)
 }
@@ -260,6 +260,31 @@ fn same_id(camera: &SystemCamera, wanted: &str) -> bool {
 /// Deletes every task under the folder, then the empty folder itself. A missing
 /// folder is success. A folder that cannot be deleted is logged and left alone.
 pub(crate) fn remove() -> Result<(), CameraError> {
+    delete_tasks(|_| true)?;
+    if let Err(error) = task_registration::remove_camera_folder() {
+        tracing::debug!(%error, "the empty camera task folder was not deleted");
+    }
+    Ok(())
+}
+
+/// Deletes only the off and on tasks of `cameras` (matched by ASCII case-insensitive
+/// name), leaving the other tasks and the folder alone. Used to undo a failed allow.
+pub(crate) fn forget(cameras: &[String]) -> Result<(), CameraError> {
+    delete_tasks(|path| owned_by_any(path, cameras))
+}
+
+/// Whether `path` is the off or on task of one of `cameras`.
+fn owned_by_any(path: &str, cameras: &[String]) -> bool {
+    cameras.iter().any(|camera| {
+        [CameraPower::Off, CameraPower::On]
+            .into_iter()
+            .any(|power| task_name(camera, power).eq_ignore_ascii_case(path))
+    })
+}
+
+/// Deletes every listed task that `keep` accepts. Every task is attempted; the first
+/// failure is returned after the rest were tried. A missing folder is success.
+fn delete_tasks(keep: impl Fn(&str) -> bool) -> Result<(), CameraError> {
     let schtasks = system_tool("schtasks.exe")
         .ok_or_else(|| CameraError::Os("schtasks.exe was not found".to_owned()))?;
     let Some(listing) = query_folder(&schtasks) else {
@@ -268,19 +293,19 @@ pub(crate) fn remove() -> Result<(), CameraError> {
     if !listing.status.success() {
         return Ok(());
     }
+    let mut first_error = None;
     for path in task_paths(&String::from_utf8_lossy(&listing.stdout)) {
-        let output = run(&schtasks, &["/delete", "/f", "/tn", path])
-            .ok_or_else(|| CameraError::Os("schtasks.exe could not start".to_owned()))?;
-        if !output.status.success() {
-            return Err(CameraError::Os(
-                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            ));
+        if !keep(path) {
+            continue;
         }
+        let failure = match run(&schtasks, &["/delete", "/f", "/tn", path]) {
+            Some(output) if output.status.success() => continue,
+            Some(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            None => "schtasks.exe could not start".to_owned(),
+        };
+        first_error.get_or_insert(CameraError::Os(failure));
     }
-    if let Err(error) = task_registration::remove_camera_folder() {
-        tracing::debug!(%error, "the empty camera task folder was not deleted");
-    }
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
@@ -400,6 +425,47 @@ mod tests {
         );
     }
 
+    /// The XML a real switch task is registered with, for one instance id.
+    fn real_xml(instance_id: &str, power: CameraPower) -> String {
+        task_xml(
+            Path::new("C:\\Windows\\System32\\pnputil.exe"),
+            &arguments(instance_id, power),
+        )
+    }
+
+    #[test]
+    fn task_xml_is_accepted_by_task_scheduler_for_the_reported_camera() {
+        for power in [CameraPower::Off, CameraPower::On] {
+            let xml = real_xml(ID, power);
+            task_registration::check_task_xml(&xml)
+                .unwrap_or_else(|error| panic!("Task Scheduler refused the XML: {error}"));
+        }
+    }
+
+    #[test]
+    fn task_xml_is_accepted_for_ids_with_special_characters() {
+        for id in [
+            "USB\\VID_0BDA&PID_5522&MI_00\\6&19F9F46E&0&0000",
+            "ROOT\\IMAGE\\{0000-1#2}",
+            "USB\\#VID_046D&PID_0825\\A&B",
+            "HID\\VID_046D&PID_C52B\\7&1A2B3C4D&0&0000",
+        ] {
+            assert!(valid_instance_id(id), "{id} is a valid id");
+            let xml = real_xml(id, CameraPower::Off);
+            task_registration::check_task_xml(&xml)
+                .unwrap_or_else(|error| panic!("{id}: Task Scheduler refused the XML: {error}"));
+        }
+    }
+
+    #[test]
+    fn an_unescaped_ampersand_in_the_arguments_is_refused() {
+        let broken = real_xml(ID, CameraPower::Off).replace("&amp;", "&");
+        assert!(
+            task_registration::check_task_xml(&broken).is_err(),
+            "a bare & is not well-formed XML"
+        );
+    }
+
     #[test]
     fn task_paths_keep_only_the_folder_rows() {
         let csv = "\"\\OpenLogi\\Camera\\on-0123456789abcdef\",\"N/A\"\n\"\\Other\\x\",\"N/A\"\nnot a row\n";
@@ -407,5 +473,19 @@ mod tests {
             task_paths(csv),
             vec!["\\OpenLogi\\Camera\\on-0123456789abcdef"]
         );
+    }
+
+    #[test]
+    fn forget_selects_only_the_tasks_of_the_listed_cameras() {
+        let listed = [ID.to_owned()];
+        let off = task_name(ID, CameraPower::Off);
+        let on = task_name(ID, CameraPower::On);
+        assert!(owned_by_any(&off, &listed));
+        assert!(owned_by_any(&on, &listed));
+        assert!(owned_by_any(&on.to_ascii_uppercase(), &listed));
+        let other = task_name("USB\\VID_046D&PID_0825\\A", CameraPower::Off);
+        assert!(!owned_by_any(&other, &listed));
+        assert!(!owned_by_any("\\OpenLogi\\Camera\\readme", &listed));
+        assert!(!owned_by_any(&off, &[]));
     }
 }

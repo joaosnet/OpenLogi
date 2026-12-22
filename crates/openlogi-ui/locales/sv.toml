@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "Sidoton är inte tillgänglig när hea
 sidetone_unsupported = "Headsetet uppger inte stöd för justerbar sidoton."
 
 [privacy]
-title = "Mikrofon och kamera"
+title = "Integritet"
 microphones = "Mikrofoner"
 mute = "Tysta"
 all_microphones = "Alla mikrofoner"

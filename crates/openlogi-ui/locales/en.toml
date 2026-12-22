@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "Sidetone is unavailable while the head
 sidetone_unsupported = "This headset does not report an adjustable sidetone."
 
 [privacy]
-title = "Microphone and camera"
+title = "Privacy"
 microphones = "Microphones"
 mute = "Mute"
 all_microphones = "All microphones"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Needed to turn cameras off and to create the OpenLog
 camera_permission_given = "Only used to turn cameras off and for the OpenLogi Camera."
 allow = "Allow…"
 remove = "Remove…"
-when_camera_off = "When the camera is off"
+when_camera_off = "Camera off"
 virtual_camera = "OpenLogi Camera"
 virtual_camera_description = "Pick “OpenLogi Camera” in your call. When the camera turns off, others see the image set here."
 virtual_camera_needs_windows_11 = "Needs Windows 11."

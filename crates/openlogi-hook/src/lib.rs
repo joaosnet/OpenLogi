@@ -65,12 +65,15 @@ pub use session::{SessionStart, mark_logon_session};
 mod system_camera;
 pub use system_camera::{
     CameraConnection, CameraError, CameraPermission, CameraPower, SystemCamera,
-    allow_camera_switching, camera_key, camera_permission, remove_camera_switching,
-    request_camera_power, system_cameras,
+    allow_camera_switching, camera_key, camera_permission, forget_camera_switching,
+    remove_camera_switching, request_camera_power, system_cameras,
 };
 
 mod elevate;
-pub use elevate::{ElevateError, ElevatedRun, run_elevated};
+pub use elevate::{
+    ElevateError, ElevatedRun, camera_report_path, read_camera_report, run_elevated,
+    write_camera_report,
+};
 
 mod camera_source;
 pub use camera_source::{

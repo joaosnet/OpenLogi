@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "L'effet local est indisponible tant qu
 sidetone_unsupported = "Ce casque n'indique pas prendre en charge le réglage de l'effet local."
 
 [privacy]
-title = "Microphone et caméra"
+title = "Vie privée"
 microphones = "Microphones"
 mute = "Couper le son"
 all_microphones = "Tous les microphones"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Nécessaire pour désactiver les caméras et créer 
 camera_permission_given = "Utilisée seulement pour désactiver les caméras et pour la Caméra OpenLogi."
 allow = "Autoriser…"
 remove = "Retirer…"
-when_camera_off = "Quand la caméra est éteinte"
+when_camera_off = "Caméra éteinte"
 virtual_camera = "Caméra OpenLogi"
 virtual_camera_description = "Choisissez “Caméra OpenLogi” dans votre appel. Quand la caméra s'éteint, les autres voient l'image définie ici."
 virtual_camera_needs_windows_11 = "Nécessite Windows 11."

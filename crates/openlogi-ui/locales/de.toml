@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "Der Mithörton ist nicht verfügbar, s
 sidetone_unsupported = "Dieses Headset meldet keinen einstellbaren Mithörton."
 
 [privacy]
-title = "Mikrofon und Kamera"
+title = "Datenschutz"
 microphones = "Mikrofone"
 mute = "Stummschalten"
 all_microphones = "Alle Mikrofone"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Nötig, um Kameras auszuschalten und die OpenLogi-Ka
 camera_permission_given = "Wird nur zum Ausschalten von Kameras und für die OpenLogi-Kamera genutzt."
 allow = "Erlauben…"
 remove = "Entfernen…"
-when_camera_off = "Wenn die Kamera aus ist"
+when_camera_off = "Kamera aus"
 virtual_camera = "OpenLogi-Kamera"
 virtual_camera_description = "Wählen Sie in Ihrem Anruf „OpenLogi-Kamera“. Wenn die Kamera ausgeschaltet wird, sehen die anderen das hier eingestellte Bild."
 virtual_camera_needs_windows_11 = "Benötigt Windows 11."

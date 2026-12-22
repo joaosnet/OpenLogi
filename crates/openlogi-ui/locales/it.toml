@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "L'effetto locale non è disponibile me
 sidetone_unsupported = "Le cuffie non segnalano il supporto dell'effetto locale regolabile."
 
 [privacy]
-title = "Microfono e videocamera"
+title = "Privacy"
 microphones = "Microfoni"
 mute = "Silenzia"
 all_microphones = "Tutti i microfoni"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Necessaria per disattivare le telecamere e creare la
 camera_permission_given = "Usata solo per disattivare le telecamere e per la Telecamera OpenLogi."
 allow = "Consenti…"
 remove = "Rimuovi…"
-when_camera_off = "Quando la telecamera è spenta"
+when_camera_off = "Telecamera spenta"
 virtual_camera = "Telecamera OpenLogi"
 virtual_camera_description = "Scegli “Telecamera OpenLogi” nella chiamata. Quando la telecamera si spegne, gli altri vedono l'immagine impostata qui."
 virtual_camera_needs_windows_11 = "Richiede Windows 11."

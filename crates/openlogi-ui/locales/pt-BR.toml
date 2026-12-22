@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "O tom lateral fica indisponível enqua
 sidetone_unsupported = "O headset não informa suporte a tom lateral ajustável."
 
 [privacy]
-title = "Microfone e câmera"
+title = "Privacidade"
 microphones = "Microfones"
 mute = "Silenciar"
 all_microphones = "Todos os microfones"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Para desligar câmeras e criar a Câmera OpenLogi. O
 camera_permission_given = "Vale só para desligar câmeras e para a Câmera OpenLogi."
 allow = "Permitir…"
 remove = "Remover…"
-when_camera_off = "Com a câmera desligada"
+when_camera_off = "Câmera desligada"
 virtual_camera = "Câmera OpenLogi"
 virtual_camera_description = "Escolha “Câmera OpenLogi” na chamada. Quando a câmera desliga, os outros veem a imagem definida aqui."
 virtual_camera_needs_windows_11 = "Precisa do Windows 11."

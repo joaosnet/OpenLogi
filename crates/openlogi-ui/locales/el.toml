@@ -1065,7 +1065,7 @@ device_offline_sidetone_is_unavailable = "Τα ακουστικά είναι ε�
 sidetone_unsupported = "Τα ακουστικά δεν ανέφεραν υποστήριξη ρυθμιζόμενου sidetone."
 
 [privacy]
-title = "Μικρόφωνο και κάμερα"
+title = "Απόρρητο"
 microphones = "Μικρόφωνα"
 mute = "Σίγαση"
 all_microphones = "Όλα τα μικρόφωνα"
@@ -1087,7 +1087,7 @@ camera_permission_needed = "Απαιτείται για να απενεργοπ�
 camera_permission_given = "Χρησιμοποιείται μόνο για να απενεργοποιούνται οι κάμερες και για την Κάμερα OpenLogi."
 allow = "Να επιτρέπεται…"
 remove = "Αφαίρεση…"
-when_camera_off = "Όταν η κάμερα είναι απενεργοποιημένη"
+when_camera_off = "Κάμερα εκτός"
 virtual_camera = "Κάμερα OpenLogi"
 virtual_camera_description = "Επιλέξτε “Κάμερα OpenLogi” στην κλήση σας. Όταν η κάμερα απενεργοποιείται, οι άλλοι βλέπουν την εικόνα που ορίζεται εδώ."
 virtual_camera_needs_windows_11 = "Απαιτείται Windows 11."
