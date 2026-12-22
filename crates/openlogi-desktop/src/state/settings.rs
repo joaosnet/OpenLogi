@@ -443,6 +443,19 @@ impl AppState {
         self.persist_and_reload("lock-key notifications setting");
         StateEvent::SettingsChanged.into()
     }
+    /// Toggle the administrator-mode notice in the main window and persist it.
+    /// The window reads the new value on config reload; while off it shows no
+    /// notice. An already-set value writes nothing and is still reported; disk
+    /// failures restore the persisted value.
+    pub fn commit_elevation_notice(&mut self, enabled: bool) -> StateEvents {
+        if self.config.app_settings.elevation_notice == enabled {
+            return StateEvent::SettingsChanged.into();
+        }
+        self.config
+            .edit(|config| config.app_settings.elevation_notice = enabled);
+        self.persist_and_reload("administrator-mode notice setting");
+        StateEvent::SettingsChanged.into()
+    }
     /// Toggle the Previous/Next Desktop slide and persist it. The agent
     /// switches desktops, so it reads the new value on config reload; the
     /// next switch uses it. An already-set value writes nothing and is still

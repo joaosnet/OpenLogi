@@ -11,6 +11,7 @@ use gpui_kit::component::{
     spinner::Spinner,
     v_flex,
 };
+use openlogi_core::config::AppSettings;
 use openlogi_ipc::AgentStatus;
 
 use crate::app::menu::open_config_folder;
@@ -192,31 +193,46 @@ pub(super) enum Attention {
     /// user's OS-hook key bindings do not fire. Carries the name of the app
     /// macOS attributes it to, when it names one.
     SecureInput(Option<SharedString>),
+    /// The agent runs as administrator, so apps the shortcuts open run that
+    /// way too. Offers a restart in normal mode. Shown only when the user
+    /// has left the notice on.
+    Elevated,
 }
 
 impl Attention {
     /// Decide the attention bar for `status`. `has_key_bindings` is whether
     /// the user bound any key through the OS hook (the Keys tab's F-row).
+    /// `settings` carries the administrator notice switch.
     ///
     /// Secure Event Input pauses only those bindings: mouse buttons,
     /// scrolling, gestures and HID++-diverted controls keep working. So it
     /// shows only when such a binding exists and the hook that would run it
     /// is installed. A missing Accessibility grant comes first: without it no
-    /// binding fires at all.
-    pub(super) fn for_status(status: &AgentStatus, has_key_bindings: bool) -> Option<Self> {
+    /// binding fires at all. The administrator notice comes last.
+    pub(super) fn for_status(
+        status: &AgentStatus,
+        has_key_bindings: bool,
+        settings: &AppSettings,
+    ) -> Option<Self> {
         if !status.accessibility_granted {
             return Some(Self::Accessibility);
         }
-        status
-            .secure_input_pausing_keys(has_key_bindings)
-            .map(|app| Self::SecureInput(app.map(|app| app.display_name.clone().into())))
+        if let Some(app) = status.secure_input_pausing_keys(has_key_bindings) {
+            return Some(Self::SecureInput(
+                app.map(|app| app.display_name.clone().into()),
+            ));
+        }
+        (settings.elevation_notice && status.elevated).then_some(Self::Elevated)
     }
 
     /// Whether adding the first key binding or removing the last one shows
     /// or hides the bar for `status`. Only the root view draws the bar, so it
     /// repaints on binding edits while this holds.
     pub(super) fn depends_on_key_bindings(status: &AgentStatus) -> bool {
-        Self::for_status(status, true) != Self::for_status(status, false)
+        // The notice setting cannot change this answer: `Elevated` is the
+        // lowest priority, so the defaults are a safe stand-in.
+        let settings = AppSettings::default();
+        Self::for_status(status, true, &settings) != Self::for_status(status, false, &settings)
     }
 }
 
@@ -238,7 +254,39 @@ pub(super) fn attention_footer(attention: Attention, cx: &App) -> impl IntoEleme
             Attention::Reconnecting => reconnecting_status(pal).into_any_element(),
             Attention::Accessibility => accessibility_status(pal).into_any_element(),
             Attention::SecureInput(app) => secure_input_status(app, pal).into_any_element(),
+            Attention::Elevated => elevated_status(pal).into_any_element(),
         })
+}
+
+/// Why apps opened by shortcuts run as administrator, with the restart that
+/// drops the privilege. The agent and GUI come back as the normal user.
+fn elevated_status(pal: Palette) -> impl IntoElement {
+    use gpui::InteractiveElement as _;
+
+    h_flex()
+        .gap_2()
+        .items_center()
+        .text_caption()
+        .text_color(pal.text_primary)
+        .child(
+            div()
+                .size_1p5()
+                .rounded_full()
+                .bg(rgb(theme::STATUS_CONNECTING)),
+        )
+        .child(
+            div()
+                .debug_selector(|| "elevated-notice".into())
+                .child(tr!("agent.elevated_notice")),
+        )
+        .child(
+            Button::new("restart-unelevated")
+                .outline()
+                .small()
+                .label(tr!("agent.restart_in_normal_mode"))
+                .debug_selector(|| "restart-unelevated".into())
+                .on_click(|_, _, cx| AppState::apply(cx, AppState::restart_unelevated)),
+        )
 }
 
 /// The window's state is the agent's last, not a live one. Nothing to click:

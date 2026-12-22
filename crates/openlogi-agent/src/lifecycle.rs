@@ -46,7 +46,10 @@ use tracing::{debug, info, warn};
 use openlogi_ipc::ClientKind;
 
 use self::transition::{Replacement, WatcherFleet};
-use crate::shutdown::{self, ShutdownRequest, ShutdownRequests, ShutdownSignals};
+use crate::elevation;
+use crate::shutdown::{
+    self, ShutdownRequest, ShutdownRequestSender, ShutdownRequests, ShutdownSignals,
+};
 use crate::startup::{self, Core, InputServices};
 use crate::virtual_keyboard::VirtualKeyboard;
 use crate::{autostart, overlay, server};
@@ -61,6 +64,7 @@ const DORMANT_TIMEOUT: Duration = Duration::from_secs(60);
 /// core's entry point; `main` only decides which thread it runs on.
 pub(crate) async fn run(
     config: Config,
+    shutdown: ShutdownRequestSender,
     shutdown_requests: ShutdownRequests,
     #[cfg(target_os = "macos")] armed_tx: std::sync::mpsc::Sender<crate::tray::Backend>,
 ) {
@@ -70,6 +74,7 @@ pub(crate) async fn run(
 
     let Some(booted) = Booted::bootstrap(
         config,
+        shutdown,
         shutdown_requests,
         #[cfg(target_os = "macos")]
         armed_tx,
@@ -111,6 +116,7 @@ struct Booted {
 impl Booted {
     async fn bootstrap(
         config: Config,
+        shutdown: ShutdownRequestSender,
         shutdown_requests: ShutdownRequests,
         #[cfg(target_os = "macos")] armed_tx: std::sync::mpsc::Sender<crate::tray::Backend>,
     ) -> Option<Self> {
@@ -118,7 +124,7 @@ impl Booted {
         let capture_mouse_events = config.app_settings.capture_mouse_events;
         #[cfg(target_os = "macos")]
         let launch_at_login = config.app_settings.launch_at_login;
-        let core = startup::bootstrap(config).await?;
+        let core = startup::bootstrap(config, shutdown).await?;
         Some(Self {
             core,
             signals: ShutdownSignals::install(),
@@ -184,6 +190,10 @@ impl Booted {
                     ShutdownRequest::Uninstalled => {
                         info!("uninstalled while dormant — exiting");
                         return None;
+                    }
+                    // Only an elevated agent asks for this, and macOS never is.
+                    ShutdownRequest::RestartUnelevated => {
+                        info!("restart without administrator rights while dormant — ignored");
                     }
                     ShutdownRequest::Restart { path, retry } => {
                         info!(path = %path.display(), "executable changed while dormant — scheduling relaunch");
@@ -339,7 +349,7 @@ impl Armed {
                 // the armed session, but it is GUI-started and armed by that
                 // GUI's declaration, so nothing is lost by treating it alike.
                 () = running.signals.recv() => {
-                    running.shut_down("shutdown signal", None).await;
+                    running.shut_down("shutdown signal", None, None).await;
                 }
                 Some(request) = running.shutdown_requests.recv() => {
                     running.handle_shutdown_request(request).await;
@@ -722,12 +732,20 @@ impl Running {
         match request {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             ShutdownRequest::TrayQuit { core_guard } => {
-                self.shut_down("tray quit", Some(core_guard)).await;
+                self.shut_down("tray quit", Some(core_guard), None).await;
             }
             // Uninstalled while running — leave through the same door so the
             // event tap and firmware diversions go with us (#807, #1097).
             ShutdownRequest::Uninstalled => {
-                self.shut_down("the app was uninstalled", None).await;
+                self.shut_down("the app was uninstalled", None, None).await;
+            }
+            ShutdownRequest::RestartUnelevated => {
+                let Some(relaunch) = elevation::prepare_unelevated_restart() else {
+                    warn!("restart without administrator rights is unavailable — staying up");
+                    return;
+                };
+                self.shut_down("restart without administrator rights", None, Some(relaunch))
+                    .await;
             }
             ShutdownRequest::Restart { path, retry } => {
                 // A replacement ends the ring session as an exit does, and
@@ -796,18 +814,19 @@ impl Running {
         &mut self,
         reason: &str,
         tray_guard: Option<tokio::sync::oneshot::Sender<()>>,
+        relaunch: Option<std::process::Command>,
     ) -> ! {
         #[cfg(target_os = "macos")]
         armed_session::clear();
         self.shared.release_rgb_control().await;
-        self.leave(reason, tray_guard).await
+        self.leave(reason, tray_guard, relaunch).await
     }
 
     /// Leave for a successor that is already scheduled and must start armed:
     /// the armed-session record stays for it to find.
     #[cfg(target_os = "macos")]
     async fn hand_over(&mut self, reason: &str) -> ! {
-        self.leave(reason, None).await
+        self.leave(reason, None, None).await
     }
 
     /// Hand back the haptic enable an open Actions Ring session may owe,
@@ -820,6 +839,7 @@ impl Running {
         &mut self,
         reason: &str,
         tray_guard: Option<tokio::sync::oneshot::Sender<()>>,
+        relaunch: Option<std::process::Command>,
     ) -> ! {
         // Flow holds receiver leases and device I/O, so it stops first.
         self.shared.flow.shutdown().await;
@@ -827,7 +847,7 @@ impl Running {
         std::mem::replace(&mut self.hidpp_watchers, WatcherFleet::Inactive)
             .stop_for_exit()
             .await;
-        self.release_and_exit(reason, tray_guard)
+        self.release_and_exit(reason, tray_guard, relaunch)
     }
 
     /// End after [`Self::complete_replacement`] resolved firmware
@@ -835,15 +855,16 @@ impl Running {
     /// like [`Self::hand_over`]: the successor finds the armed session.
     #[cfg(any(target_os = "macos", not(unix)))]
     fn exit_after_replacement_teardown(&mut self, reason: &str) -> ! {
-        self.release_and_exit(reason, None)
+        self.release_and_exit(reason, None, None)
     }
 
     /// Release the hook, the input workers and the virtual keyboard, then
-    /// end the process.
+    /// end the process, starting `relaunch` as the last step when given.
     fn release_and_exit(
         &mut self,
         reason: &str,
         tray_guard: Option<tokio::sync::oneshot::Sender<()>>,
+        relaunch: Option<std::process::Command>,
     ) -> ! {
         shutdown::release_hook_and_exit(
             self.hook.take(),
@@ -851,6 +872,7 @@ impl Running {
             std::mem::take(&mut self.virtual_keyboard),
             reason,
             tray_guard,
+            relaunch,
         )
     }
 }

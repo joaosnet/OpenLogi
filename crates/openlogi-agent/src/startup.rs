@@ -26,6 +26,7 @@ use tokio::sync::Mutex;
 use tracing::warn;
 
 use crate::server::AgentServer;
+use crate::shutdown::ShutdownRequestSender;
 use crate::{pairing, server};
 
 /// Everything the lifecycle keeps alive after [`bootstrap`]: the shared state
@@ -51,13 +52,14 @@ pub(crate) struct Core {
 /// arming: no permission prompt, no device open, no helper spawn. Binding
 /// ahead of the watchers and prompts lets a dormant agent hear demand, and
 /// keeps a first-run consent dialog from blackholing the GUI's connect.
-pub(crate) async fn bootstrap(config: Config) -> Option<Core> {
+pub(crate) async fn bootstrap(config: Config, shutdown: ShutdownRequestSender) -> Option<Core> {
     // The orchestrator is shared with the IPC server and mutated by the
     // select loop, so it lives behind an async mutex; locks are brief. The
     // hook facts are published by the select loop, which owns the hook.
     let observable = Arc::new(ObservableState::new(env!("CARGO_PKG_VERSION").to_string()));
     #[cfg(target_os = "macos")]
     seed_permission_facts(&observable);
+    observable.set_elevated(crate::elevation::is_elevated());
     let orchestrator = Arc::new(Mutex::new(Orchestrator::new(
         config,
         Arc::clone(&observable),
@@ -85,6 +87,7 @@ pub(crate) async fn bootstrap(config: Config) -> Option<Core> {
         Arc::clone(&event_monitor),
         &inputs,
         backlight_overlay.clone(),
+        shutdown,
     );
     Some(Core {
         orchestrator,
@@ -100,6 +103,10 @@ pub(crate) async fn bootstrap(config: Config) -> Option<Core> {
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the IPC server is wired from the independent services bootstrap builds"
+)]
 fn spawn_ipc_server(
     orchestrator: Arc<Mutex<Orchestrator>>,
     shared: &SharedHandles,
@@ -108,6 +115,7 @@ fn spawn_ipc_server(
     event_monitor: Arc<EventMonitor>,
     inputs: &InputServices,
     backlight_overlay: BacklightOverlayManager,
+    shutdown: ShutdownRequestSender,
 ) -> (
     AgentServer,
     tokio::sync::mpsc::UnboundedReceiver<openlogi_ipc::ClientKind>,
@@ -121,6 +129,7 @@ fn spawn_ipc_server(
         Arc::clone(&inputs.ring),
         inputs.dispatcher.clone(),
         backlight_overlay,
+        shutdown,
     );
     tokio::spawn(server::run(server.clone()));
     (server, demand)

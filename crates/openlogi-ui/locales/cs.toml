@@ -85,6 +85,8 @@ lock_key_notifications_description = "Krátce zobrazit na obrazovce, když kláv
 lock_key_notifications_description_macos = "Krátce zobrazit na obrazovce, když klávesnice zapne nebo vypne Caps Lock."
 animate_desktop_switch = "Animovat přepínání ploch"
 animate_desktop_switch_description = "Předchozí plocha a Další plocha se na sousední plochu přesunou posunem, jako při přejetí třemi prsty. Po vypnutí se plochy přepínají okamžitě."
+elevation_notice = "Upozornění na režim správce"
+elevation_notice_description = "Zobrazit upozornění v okně OpenLogi, když běží jako správce."
 openlogi = "OpenLogi"
 
 [device]
@@ -619,6 +621,8 @@ relaunch_openlogi = "Znovu spustit OpenLogi"
 device_scanning_is_unavailable = "Vyhledávání zařízení není dostupné"
 device_scan_failure_description = "Služba na pozadí nemohla vyhledat zařízení. Podrobnosti najdete v jejím protokolu."
 agent_restarted_during_pairing = "Služba na pozadí se restartovala. Zkuste párování znovu."
+elevated_notice = "OpenLogi běží jako správce. Aplikace otevřené zkratkami se otevírají také takto."
+restart_in_normal_mode = "Restartovat v normálním režimu"
 
 [updates]
 check_for_updates_dialog = "Zkontrolovat aktualizace…"

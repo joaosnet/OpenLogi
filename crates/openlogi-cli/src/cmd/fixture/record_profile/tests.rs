@@ -451,6 +451,8 @@ impl Agent for TestAgent {
         unreachable!("profile capture must never pair a computer")
     }
 
+    async fn restart_unelevated(self, _: TarpcContext) {}
+
     async fn action_ring_unhover(
         self,
         _: TarpcContext,
@@ -621,6 +623,7 @@ fn fixture_agent_with(edit: impl FnOnce(&mut DeviceProfile)) -> TestAgent {
             hid_open_failures: true,
             secure_input: openlogi_ipc::SecureInput::Off,
             virtual_keyboard: openlogi_ipc::VirtualKeyboardStatus::Unsupported,
+            elevated: false,
         },
         inventory: profile.inventories.clone(),
         standalone: profile.standalone.clone(),

@@ -85,6 +85,8 @@ lock_key_notifications_description = "Mostra brevemente sullo schermo quando una
 lock_key_notifications_description_macos = "Mostra brevemente sullo schermo quando una tastiera attiva o disattiva Bloc Maiusc."
 animate_desktop_switch = "Anima il cambio di scrivania"
 animate_desktop_switch_description = "Scrivania precedente e Scrivania successiva scorrono verso la scrivania adiacente, come uno scorrimento a tre dita. Disattiva per cambiare all'istante."
+elevation_notice = "Avviso modalità amministratore"
+elevation_notice_description = "Mostra un avviso nella finestra di OpenLogi quando è in esecuzione come amministratore."
 openlogi = "OpenLogi"
 
 [device]
@@ -619,6 +621,8 @@ relaunch_openlogi = "Riavvia OpenLogi"
 device_scanning_is_unavailable = "La ricerca dei dispositivi non è disponibile"
 device_scan_failure_description = "Il servizio in background non è riuscito a cercare i dispositivi. Controlla il suo log per i dettagli."
 agent_restarted_during_pairing = "Il servizio in background è stato riavviato. Riprova l'abbinamento."
+elevated_notice = "OpenLogi è in esecuzione come amministratore. Anche le app aperte con le scorciatoie si aprono così."
+restart_in_normal_mode = "Riavvia in modalità normale"
 
 [updates]
 check_for_updates_dialog = "Controlla aggiornamenti…"

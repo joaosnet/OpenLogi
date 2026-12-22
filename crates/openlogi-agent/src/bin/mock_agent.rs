@@ -911,6 +911,7 @@ fn agent_status() -> AgentStatus {
         hid_open_failures: false,
         secure_input: openlogi_ipc::SecureInput::Off,
         virtual_keyboard: openlogi_ipc::VirtualKeyboardStatus::Unsupported,
+        elevated: false,
     }
 }
 
@@ -1595,6 +1596,8 @@ impl Agent for MockAgent {
     async fn stop_flow_pairing(self, _: Context) {
         self.stop_flow().await;
     }
+
+    async fn restart_unelevated(self, _: Context) {}
 
     async fn action_ring_unhover(
         self,

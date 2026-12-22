@@ -316,6 +316,11 @@ pub struct AppSettings {
     /// Logi Options+; off switches instantly. Only macOS reads it.
     #[serde(default = "default_true")]
     pub animate_desktop_switch: bool,
+    /// Whether the main window shows a notice while OpenLogi runs as
+    /// administrator, with a button that restarts it without that. Only
+    /// Windows can run elevated. **On by default.**
+    #[serde(default = "default_true")]
+    pub elevation_notice: bool,
 }
 
 const SENSITIVITY_MIN: u8 = 1;
@@ -523,6 +528,7 @@ impl Default for AppSettings {
             low_battery_notifications: true,
             lock_key_notifications: true,
             animate_desktop_switch: true,
+            elevation_notice: true,
         }
     }
 }
@@ -700,7 +706,8 @@ impl Default for MomentumScrolling {
 /// ([`AppSettings::show_in_menu_bar`], [`AppSettings::capture_mouse_events`],
 /// [`AppSettings::auto_download_assets`],
 /// [`AppSettings::low_battery_notifications`],
-/// [`AppSettings::animate_desktop_switch`]), so configs predating a field keep
+/// [`AppSettings::animate_desktop_switch`], [`AppSettings::elevation_notice`]),
+/// so configs predating a field keep
 /// the out-of-the-box behavior.
 fn default_true() -> bool {
     true

@@ -24,6 +24,9 @@ pub(crate) enum ShutdownRequest {
     },
     /// The installed application disappeared from disk.
     Uninstalled,
+    /// The GUI asked an elevated agent to leave and relaunch the GUI without
+    /// administrator rights.
+    RestartUnelevated,
     /// The executable was replaced and the process should become `path`.
     Restart {
         path: PathBuf,
@@ -157,17 +160,26 @@ impl ShutdownSignals {
 /// On macOS the virtual keyboard goes last: the input workers may still
 /// release a held chord through it until they stop, and its destructor
 /// reports every remaining key released before it removes the device.
+///
+/// `relaunch` starts last, after every release, so the successor never meets
+/// a device this process still holds.
 pub(crate) fn release_hook_and_exit(
     hook: Option<Hook>,
     inputs: &mut InputServices,
     virtual_keyboard: VirtualKeyboard,
     reason: &str,
     _tray_guard: Option<oneshot::Sender<()>>,
+    relaunch: Option<std::process::Command>,
 ) -> ! {
     info!(reason, "releasing the input hook and exiting");
     drop(hook);
     inputs.shutdown();
     virtual_keyboard.release();
+    if let Some(mut command) = relaunch
+        && let Err(error) = command.spawn()
+    {
+        tracing::error!(%error, "could not relaunch the GUI without administrator rights");
+    }
     #[expect(
         clippy::exit,
         reason = "a signalled shutdown must end the process, and the loop that observed it runs off the main thread"

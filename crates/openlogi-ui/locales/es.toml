@@ -85,6 +85,8 @@ lock_key_notifications_description = "Mostrar brevemente en pantalla cuando un t
 lock_key_notifications_description_macos = "Mostrar brevemente en pantalla cuando un teclado activa o desactiva Bloq Mayús."
 animate_desktop_switch = "Animar el cambio de escritorio"
 animate_desktop_switch_description = "Escritorio anterior y Escritorio siguiente se deslizan al escritorio contiguo, como al deslizar tres dedos. Desactívalo para cambiar al instante."
+elevation_notice = "Aviso de modo administrador"
+elevation_notice_description = "Mostrar un aviso en la ventana de OpenLogi mientras se ejecuta como administrador."
 openlogi = "OpenLogi"
 
 [device]
@@ -619,6 +621,8 @@ relaunch_openlogi = "Reiniciar OpenLogi"
 device_scanning_is_unavailable = "La búsqueda de dispositivos no está disponible"
 device_scan_failure_description = "El agente en segundo plano no pudo buscar dispositivos: consulta su registro para más detalles."
 agent_restarted_during_pairing = "El agente en segundo plano se ha reiniciado. Vuelve a intentar el emparejamiento."
+elevated_notice = "OpenLogi se está ejecutando como administrador. Las apps abiertas con atajos también se abren así."
+restart_in_normal_mode = "Reiniciar en modo normal"
 
 [updates]
 check_for_updates_dialog = "Buscar actualizaciones…"

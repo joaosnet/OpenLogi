@@ -85,6 +85,8 @@ lock_key_notifications_description = "Afficher brièvement à l'écran lorsqu'un
 lock_key_notifications_description_macos = "Afficher brièvement à l'écran lorsqu'un clavier active ou désactive Verr. Maj."
 animate_desktop_switch = "Animer le changement de bureau"
 animate_desktop_switch_description = "Bureau précédent et Bureau suivant glissent vers le bureau voisin, comme un balayage à trois doigts. Désactivez pour changer instantanément."
+elevation_notice = "Avis du mode administrateur"
+elevation_notice_description = "Afficher un avis dans la fenêtre d'OpenLogi lorsqu'il s'exécute en tant qu'administrateur."
 openlogi = "OpenLogi"
 
 [device]
@@ -619,6 +621,8 @@ relaunch_openlogi = "Relancer OpenLogi"
 device_scanning_is_unavailable = "La recherche d’appareils est indisponible"
 device_scan_failure_description = "Le service d’arrière-plan n’a pas pu rechercher d’appareils. Consultez son journal pour plus de détails."
 agent_restarted_during_pairing = "Le service d’arrière-plan a redémarré. Réessayez l’association."
+elevated_notice = "OpenLogi s'exécute en tant qu'administrateur. Les apps ouvertes par des raccourcis s'ouvrent aussi ainsi."
+restart_in_normal_mode = "Redémarrer en mode normal"
 
 [updates]
 check_for_updates_dialog = "Rechercher des mises à jour…"

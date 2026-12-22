@@ -197,6 +197,25 @@ fn lock_key_notifications_stay_on_unless_turned_off() {
 }
 
 #[test]
+fn elevation_notice_stays_on_unless_turned_off() {
+    assert!(Config::default().app_settings.elevation_notice);
+
+    let predating: Config = toml::from_str(
+        r"
+            schema_version = 8
+            [app_settings]
+            lock_key_notifications = false
+        ",
+    )
+    .expect("config predating the elevation-notice setting loads");
+    assert!(predating.app_settings.elevation_notice);
+
+    let mut cfg = Config::default();
+    cfg.app_settings.elevation_notice = false;
+    assert!(!write_and_read(&cfg).app_settings.elevation_notice);
+}
+
+#[test]
 fn desktop_switches_slide_unless_turned_off() {
     assert!(Config::default().app_settings.animate_desktop_switch);
 

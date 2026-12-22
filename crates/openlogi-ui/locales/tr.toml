@@ -85,6 +85,8 @@ lock_key_notifications_description = "Bir klavye Caps Lock, Num Lock veya Scroll
 lock_key_notifications_description_macos = "Bir klavye Caps Lock'u açtığında ya da kapattığında ekranda kısa süre göster."
 animate_desktop_switch = "Masaüstü geçişini canlandır"
 animate_desktop_switch_description = "Önceki Masaüstü ve Sonraki Masaüstü, üç parmakla kaydırma gibi yandaki masaüstüne kayar. Anında geçmek için kapatın."
+elevation_notice = "Yönetici modu bildirimi"
+elevation_notice_description = "OpenLogi yönetici olarak çalışırken penceresinde bir bildirim göster."
 openlogi = "OpenLogi"
 
 [device]
@@ -619,6 +621,8 @@ relaunch_openlogi = "OpenLogi'yi yeniden başlat"
 device_scanning_is_unavailable = "Cihaz taraması kullanılamıyor"
 device_scan_failure_description = "Arka plan hizmeti cihazları tarayamadı. Ayrıntılar için günlüğüne bakın."
 agent_restarted_during_pairing = "Arka plan hizmeti yeniden başladı. Eşleştirmeyi tekrar deneyin."
+elevated_notice = "OpenLogi yönetici olarak çalışıyor. Kısayollarla açılan uygulamalar da bu şekilde açılır."
+restart_in_normal_mode = "Normal modda yeniden başlat"
 
 [updates]
 check_for_updates_dialog = "Güncellemeleri Denetle…"

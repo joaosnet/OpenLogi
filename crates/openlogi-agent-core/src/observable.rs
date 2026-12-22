@@ -73,6 +73,7 @@ impl ObservableState {
                     } else {
                         VirtualKeyboardStatus::Unsupported
                     },
+                    elevated: false,
                 },
                 inventory: Vec::new(),
                 standalone: Vec::new(),
@@ -301,6 +302,17 @@ impl ObservableState {
                 return false;
             }
             snapshot.status.virtual_keyboard = status;
+            true
+        });
+    }
+
+    /// Publish whether the agent process runs with administrator rights.
+    pub fn set_elevated(&self, elevated: bool) {
+        self.update(|snapshot| {
+            if snapshot.status.elevated == elevated {
+                return false;
+            }
+            snapshot.status.elevated = elevated;
             true
         });
     }
@@ -621,5 +633,19 @@ mod tests {
 
         state.set_accessibility_and_hook(true, false);
         assert!(rx.has_changed().unwrap());
+    }
+
+    #[test]
+    fn only_an_elevation_change_moves_the_generation() {
+        let state = state();
+        assert!(!state.snapshot().status.elevated);
+        let before = state.subscribe().borrow().generation;
+
+        state.set_elevated(false);
+        assert_eq!(state.subscribe().borrow().generation, before);
+
+        state.set_elevated(true);
+        assert_eq!(state.subscribe().borrow().generation, before + 1);
+        assert!(state.snapshot().status.elevated);
     }
 }

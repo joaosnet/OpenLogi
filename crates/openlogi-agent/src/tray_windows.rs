@@ -25,7 +25,8 @@
     reason = "raw win32: Shell_NotifyIconW + a hidden window's message pump — localized here"
 )]
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 use tracing::{debug, info, warn};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -57,6 +58,11 @@ const ID_QUIT: usize = 2;
 /// until then; real ids are never zero (`RegisterWindowMessageW` starts at
 /// 0xC000).
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+
+/// The hidden tray window, so a restart can remove the icon from any thread.
+/// Null until the window exists and again once its message loop has ended, so
+/// a removal never addresses a destroyed window.
+static TRAY_WINDOW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 thread_local! {
     /// Where the win32 tray callback hands process termination to the async
@@ -133,6 +139,7 @@ fn run_tray_loop(shutdown_tx: ShutdownRequestSender) {
             RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             Ordering::Relaxed,
         );
+        TRAY_WINDOW.store(hwnd, Ordering::Release);
         if add_tray_icon(hwnd) {
             info!("tray icon installed");
         } else {
@@ -144,6 +151,7 @@ fn run_tray_loop(shutdown_tx: ShutdownRequestSender) {
             TranslateMessage(&raw const msg);
             DispatchMessageW(&raw const msg);
         }
+        TRAY_WINDOW.store(std::ptr::null_mut(), Ordering::Release);
     }
 }
 
@@ -481,6 +489,20 @@ fn focus_window_of(pids: &[u32]) -> bool {
     search.focused
 }
 
+/// The GUI binary in `dir`, the agent's own directory.
+pub(crate) fn gui_executable(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    // Dev target dir first: it holds both `openlogi.exe` (CLI) and
+    // `openlogi-desktop.exe`, and the CLI shares `OpenLogi.exe`'s name on the
+    // case-insensitive filesystem — so `dir.join("OpenLogi.exe").exists()`
+    // there resolves to the CLI and would launch it. Probing the unambiguous
+    // `openlogi-desktop.exe` first avoids that; the installed layout has only
+    // `OpenLogi.exe` and falls through to it.
+    ["openlogi-desktop.exe", "OpenLogi.exe"]
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|p| p.exists())
+}
+
 /// Launch the GUI binary sitting next to the agent.
 fn spawn_gui() {
     let Ok(exe) = std::env::current_exe() else {
@@ -488,17 +510,7 @@ fn spawn_gui() {
         return;
     };
     let Some(dir) = exe.parent() else { return };
-    // Dev target dir first: it holds both `openlogi.exe` (CLI) and
-    // `openlogi-desktop.exe`, and the CLI shares `OpenLogi.exe`'s name on the
-    // case-insensitive filesystem — so `dir.join("OpenLogi.exe").exists()`
-    // there resolves to the CLI and would launch it. Probing the unambiguous
-    // `openlogi-desktop.exe` first avoids that; the installed layout has only
-    // `OpenLogi.exe` and falls through to it.
-    let gui = ["openlogi-desktop.exe", "OpenLogi.exe"]
-        .iter()
-        .map(|name| dir.join(name))
-        .find(|p| p.exists());
-    let Some(gui) = gui else {
+    let Some(gui) = gui_executable(dir) else {
         warn!(dir = %dir.display(), "no GUI binary found next to the agent");
         return;
     };
@@ -508,23 +520,43 @@ fn spawn_gui() {
     }
 }
 
-/// Quit the whole app: GUI first (its IPC retry loop would otherwise respawn
-/// the agent we are about to exit), then the icon, then the agent. Mirrors
-/// the macOS Quit semantics; the GUI holds no unsaved state (config writes
-/// are immediate).
-fn quit(hwnd: HWND) {
+/// Terminate every GUI process of this user.
+pub(crate) fn terminate_guis() {
     use sysinfo::{Pid, ProcessesToUpdate, System};
     let mut system = System::new();
     system.refresh_processes(ProcessesToUpdate::All, true);
     for pid in gui_pids() {
         if let Some(process) = system.process(Pid::from_u32(pid)) {
             if process.kill() {
-                info!(pid, "tray Quit — terminated the GUI");
+                info!(pid, "terminated the GUI");
             } else {
-                warn!(pid, "tray Quit — could not terminate the GUI");
+                warn!(pid, "could not terminate the GUI");
             }
         }
     }
+}
+
+/// Remove the tray icon from the shell, from any thread. A no-op before the
+/// window exists.
+pub(crate) fn remove_icon() {
+    let hwnd = TRAY_WINDOW.load(Ordering::Acquire);
+    if hwnd.is_null() {
+        return;
+    }
+    let nid = notify_data(hwnd);
+    // SAFETY: removing the icon this process added under the window it names;
+    // `nid` outlives the call.
+    unsafe {
+        Shell_NotifyIconW(NIM_DELETE, &raw const nid);
+    }
+}
+
+/// Quit the whole app: GUI first (its IPC retry loop would otherwise respawn
+/// the agent we are about to exit), then the icon, then the agent. Mirrors
+/// the macOS Quit semantics; the GUI holds no unsaved state (config writes
+/// are immediate).
+fn quit(hwnd: HWND) {
+    terminate_guis();
     let nid = notify_data(hwnd);
     // SAFETY: removing the icon this thread added; `nid` outlives the call.
     unsafe {

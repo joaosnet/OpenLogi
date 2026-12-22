@@ -668,8 +668,9 @@ fn agent_status() {
             display_name: "A".into(),
         })),
         virtual_keyboard: VirtualKeyboardStatus::Active,
+        elevated: false,
     };
-    assert_wire(&status, "010001010705302e362e36010001010161014102");
+    assert_wire(&status, "010001010705302e362e3601000101016101410200");
 
     assert_wire(&InventoryHealth::Scanning, "00");
     assert_wire(&InventoryHealth::Ready, "01");
@@ -697,6 +698,7 @@ fn agent_snapshot() {
             hid_open_failures: false,
             secure_input: SecureInput::Off,
             virtual_keyboard: VirtualKeyboardStatus::Unsupported,
+            elevated: false,
         },
         inventory: Vec::new(),
         standalone: Vec::new(),
@@ -714,7 +716,7 @@ fn agent_snapshot() {
     };
     assert_wire(
         &snapshot,
-        "010001010705302e362e360100000000000000000000000000\
+        "010001010705302e362e36010000000000000000000000000000\
          e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     );
 
@@ -725,7 +727,7 @@ fn agent_snapshot() {
     };
     assert_wire(
         &observed,
-        "03010001010705302e362e360100000000000000000000000000\
+        "03010001010705302e362e36010000000000000000000000000000\
          e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     );
 }

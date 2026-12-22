@@ -85,6 +85,8 @@ lock_key_notifications_description = "Kurz auf dem Bildschirm anzeigen, wenn ein
 lock_key_notifications_description_macos = "Kurz auf dem Bildschirm anzeigen, wenn eine Tastatur die Feststelltaste ein- oder ausschaltet."
 animate_desktop_switch = "Schreibtischwechsel animieren"
 animate_desktop_switch_description = "Vorheriger Schreibtisch und Nächster Schreibtisch gleiten wie beim Streichen mit drei Fingern zum benachbarten Schreibtisch. Ausschalten, um sofort zu wechseln."
+elevation_notice = "Hinweis zum Administratormodus"
+elevation_notice_description = "Einen Hinweis im OpenLogi-Fenster anzeigen, solange es als Administrator läuft."
 openlogi = "OpenLogi"
 
 [device]
@@ -619,6 +621,8 @@ relaunch_openlogi = "OpenLogi neu starten"
 device_scanning_is_unavailable = "Gerätesuche nicht verfügbar"
 device_scan_failure_description = "Der Hintergrunddienst konnte nicht nach Geräten suchen – Details stehen in seinem Protokoll."
 agent_restarted_during_pairing = "Der Hintergrunddienst wurde neu gestartet – versuche das Koppeln erneut."
+elevated_notice = "OpenLogi läuft als Administrator. Apps, die über Tastenkürzel geöffnet werden, starten ebenfalls so."
+restart_in_normal_mode = "Im normalen Modus neu starten"
 
 [updates]
 check_for_updates_dialog = "Nach Updates suchen…"

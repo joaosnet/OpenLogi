@@ -1680,6 +1680,7 @@ fn status_with(secure_input: openlogi_ipc::SecureInput) -> openlogi_ipc::AgentSt
         hid_open_failures: false,
         secure_input,
         virtual_keyboard: openlogi_ipc::VirtualKeyboardStatus::Unsupported,
+        elevated: false,
     }
 }
 
@@ -1693,31 +1694,33 @@ fn terminal_holds_secure_input() -> openlogi_ipc::SecureInput {
 #[test]
 fn secure_input_needs_attention_only_while_it_pauses_a_key_binding() {
     use super::status::Attention;
+    use openlogi_core::config::AppSettings;
     use openlogi_ipc::SecureInput;
 
+    let on = AppSettings::default();
     assert_eq!(
-        Attention::for_status(&status_with(terminal_holds_secure_input()), true),
+        Attention::for_status(&status_with(terminal_holds_secure_input()), true, &on),
         Some(Attention::SecureInput(Some("Terminal".into())))
     );
     assert_eq!(
-        Attention::for_status(&status_with(SecureInput::On(None)), true),
+        Attention::for_status(&status_with(SecureInput::On(None)), true, &on),
         Some(Attention::SecureInput(None)),
         "an unnamed holder still pauses the bindings"
     );
     assert_eq!(
-        Attention::for_status(&status_with(terminal_holds_secure_input()), false),
+        Attention::for_status(&status_with(terminal_holds_secure_input()), false, &on),
         None,
         "with no OS-hook key binding, Secure Input pauses nothing"
     );
     assert_eq!(
-        Attention::for_status(&status_with(SecureInput::Off), true),
+        Attention::for_status(&status_with(SecureInput::Off), true, &on),
         None
     );
 
     let mut unhooked = status_with(terminal_holds_secure_input());
     unhooked.hook_installed = false;
     assert_eq!(
-        Attention::for_status(&unhooked, true),
+        Attention::for_status(&unhooked, true, &on),
         None,
         "without the hook no binding fires anyway"
     );
@@ -1725,9 +1728,114 @@ fn secure_input_needs_attention_only_while_it_pauses_a_key_binding() {
     let mut untrusted = status_with(terminal_holds_secure_input());
     untrusted.accessibility_granted = false;
     assert_eq!(
-        Attention::for_status(&untrusted, true),
+        Attention::for_status(&untrusted, true, &on),
         Some(Attention::Accessibility),
         "the missing grant comes first"
+    );
+}
+
+#[test]
+fn the_administrator_notice_shows_only_while_elevated_and_switched_on() {
+    use super::status::Attention;
+    use openlogi_core::config::AppSettings;
+    use openlogi_ipc::SecureInput;
+
+    let on = AppSettings::default();
+    let off = AppSettings {
+        elevation_notice: false,
+        ..AppSettings::default()
+    };
+    let mut elevated = status_with(SecureInput::Off);
+    elevated.elevated = true;
+    assert_eq!(
+        Attention::for_status(&elevated, false, &on),
+        Some(Attention::Elevated)
+    );
+    assert_eq!(
+        Attention::for_status(&elevated, false, &off),
+        None,
+        "the Settings switch turns the notice off"
+    );
+    assert_eq!(
+        Attention::for_status(&status_with(SecureInput::Off), false, &on),
+        None,
+        "a normal agent shows nothing"
+    );
+
+    let mut secure = status_with(terminal_holds_secure_input());
+    secure.elevated = true;
+    assert_eq!(
+        Attention::for_status(&secure, true, &on),
+        Some(Attention::SecureInput(Some("Terminal".into()))),
+        "Secure Input outranks the administrator notice"
+    );
+
+    let mut untrusted = status_with(SecureInput::Off);
+    untrusted.elevated = true;
+    untrusted.accessibility_granted = false;
+    assert_eq!(
+        Attention::for_status(&untrusted, false, &on),
+        Some(Attention::Accessibility),
+        "the missing grant outranks it too"
+    );
+}
+
+/// An elevated agent shows the administrator notice with a restart button,
+/// and the button asks the agent to restart without administrator rights.
+/// The Settings switch turns the notice off.
+#[gpui::test]
+fn an_elevated_agent_offers_a_restart_in_normal_mode(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, Modifiers};
+    use gpui_kit::component::Root;
+    use openlogi_ipc::SecureInput;
+
+    use super::AppView;
+    use crate::services::ipc::Command;
+    use crate::services::{assets::AssetResolver, i18n::LOCALE_LOCK};
+    use crate::state::{AgentLink, AppState, Sources};
+
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    rust_i18n::set_locale("en");
+    cx.update(gpui_kit::init);
+    let (commands, mut sent) = tokio::sync::mpsc::unbounded_channel();
+    cx.update(|cx| {
+        let resolver = AssetResolver::new();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(Sources::in_memory(
+                openlogi_core::config::Config::ephemeral(),
+                &resolver,
+                commands,
+            ));
+            let mut elevated = status_with(SecureInput::Off);
+            elevated.elevated = true;
+            let _ = state.set_agent_link(AgentLink::Ready(elevated));
+            state
+        });
+        AppState::set_global(state, cx);
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| AppView::new(window, cx));
+        Root::new(view, window, cx)
+    });
+    let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    draw(cx);
+    assert!(
+        cx.debug_bounds("elevated-notice").is_some(),
+        "an elevated agent shows the notice"
+    );
+    let restart = cx
+        .debug_bounds("restart-unelevated")
+        .expect("the notice offers the restart");
+    while sent.try_recv().is_ok() {}
+    cx.simulate_click(restart.center(), Modifiers::none());
+    assert!(matches!(sent.try_recv(), Ok(Command::RestartUnelevated(_))));
+
+    cx.update(|_, cx| AppState::apply(cx, |state| state.commit_elevation_notice(false)));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("elevated-notice").is_none(),
+        "turning the Settings switch off hides the notice"
     );
 }
 

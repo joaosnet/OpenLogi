@@ -85,6 +85,8 @@ lock_key_notifications_description = "鍵盤開啟或關閉 Caps Lock、Num Lock
 lock_key_notifications_description_macos = "鍵盤開啟或關閉 Caps Lock 時，在螢幕上短暫顯示。"
 animate_desktop_switch = "切換桌面動畫"
 animate_desktop_switch_description = "「上一個桌面」和「下一個桌面」會像三指掃動一樣滑到相鄰桌面。關閉後即時切換。"
+elevation_notice = "管理員模式提示"
+elevation_notice_description = "OpenLogi 以管理員身分執行時，在其視窗顯示提示。"
 openlogi = "OpenLogi"
 
 [device]
@@ -619,6 +621,8 @@ relaunch_openlogi = "重新啟動 OpenLogi"
 device_scanning_is_unavailable = "裝置掃描無法使用"
 device_scan_failure_description = "背景服務無法掃描裝置，詳情請查看其記錄。"
 agent_restarted_during_pairing = "背景服務已重新啟動，請再試一次配對。"
+elevated_notice = "OpenLogi 正以管理員身分執行。透過快速鍵開啟的應用程式也會以管理員身分開啟。"
+restart_in_normal_mode = "以一般模式重新啟動"
 
 [updates]
 check_for_updates_dialog = "檢查更新…"

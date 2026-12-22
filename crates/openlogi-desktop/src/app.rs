@@ -11,6 +11,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use openlogi_core::binding::GamingButtons;
+use openlogi_core::config::AppSettings;
 use openlogi_core::device::DeviceKind;
 use openlogi_ipc::InventoryHealth;
 use tracing::info;
@@ -450,9 +451,14 @@ impl AppView {
             // App-wide settings render in their own window. The root only
             // cares when a persistence/reload failure opens or closes its
             // fail-closed configuration-error screen.
+            // The administrator notice is on the same bar, so an elevated
+            // agent repaints on any settings change to pick up its toggle.
             StateEvent::SettingsChanged => {
                 self.config_issue_visible
                     || AppState::try_read(cx).is_some_and(|state| state.config_issue().is_some())
+                    || AppState::try_read(cx)
+                        .and_then(AppState::agent_status)
+                        .is_some_and(|status| status.elevated)
             }
         }
     }
@@ -823,10 +829,13 @@ impl AppView {
 
         let has_key_bindings =
             AppState::try_read(cx).is_some_and(|state| !state.keyboard_bindings().is_empty());
+        let default_settings = AppSettings::default();
+        let settings =
+            AppState::try_read(cx).map_or(&default_settings, |state| state.app_settings());
         let attention = if reconnecting {
             Some(status::Attention::Reconnecting)
         } else {
-            status::Attention::for_status(&status, has_key_bindings)
+            status::Attention::for_status(&status, has_key_bindings, settings)
         };
         root.child(header_el)
             .child(content_el)

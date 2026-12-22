@@ -7,6 +7,7 @@ use openlogi_ipc::{AgentSnapshot, FlowStatus, ForegroundApps, InventoryHealth};
 use super::events::StateEvents;
 use super::{AgentLink, AppState, StateEvent};
 use crate::services::assets::AssetResolver;
+use crate::services::ipc::{RequestAccessibilityPrompt, RestartUnelevated, RetryConnection};
 
 /// State transitions produced by applying one complete agent snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,7 +153,7 @@ impl AppState {
     /// binary; prompting in the GUI process (as the pre-split build did) would
     /// grant the wrong binary and the hook would never install.
     pub fn request_accessibility_prompt(&self) {
-        self.send_ipc(crate::services::ipc::RequestAccessibilityPrompt);
+        self.send_ipc(RequestAccessibilityPrompt);
     }
     /// The agent connection state the render path branches on.
     #[must_use]
@@ -185,10 +186,17 @@ impl AppState {
     /// if needed — and show the attempt until a snapshot or a fresh
     /// unreachable verdict answers it.
     pub fn retry_agent_connection(&mut self) -> StateEvents {
-        if !self.send_ipc(crate::services::ipc::RetryConnection) {
+        if !self.send_ipc(RetryConnection) {
             return StateEvents::none();
         }
         self.set_agent_link(AgentLink::Unreachable { retrying: true })
+    }
+
+    /// Restart the agent and GUI without administrator rights. The agent acts
+    /// only while it is elevated; the snapshot shows the result either way.
+    pub fn restart_unelevated(&mut self) -> StateEvents {
+        self.send_ipc(RestartUnelevated);
+        StateEvents::none()
     }
     /// Replace the link, reporting it only when it actually changed — most
     /// observed snapshots leave the link as it was, and those must not refresh

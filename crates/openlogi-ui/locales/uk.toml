@@ -85,6 +85,8 @@ lock_key_notifications_description = "Ненадовго показувати н
 lock_key_notifications_description_macos = "Ненадовго показувати на екрані, коли клавіатура вмикає або вимикає Caps Lock."
 animate_desktop_switch = "Анімувати перемикання робочих столів"
 animate_desktop_switch_description = "«Попередній робочий стіл» і «Наступний робочий стіл» плавно переходять на сусідній стіл, як під час змахування трьома пальцями. Вимкніть, щоб перемикатися одразу."
+elevation_notice = "Сповіщення про режим адміністратора"
+elevation_notice_description = "Показувати сповіщення у вікні OpenLogi, поки він працює від імені адміністратора."
 openlogi = "OpenLogi"
 
 [device]
@@ -619,6 +621,8 @@ relaunch_openlogi = "Перезапустити OpenLogi"
 device_scanning_is_unavailable = "Сканування пристроїв недоступне"
 device_scan_failure_description = "Фоновій службі не вдалося просканувати пристрої. Подробиці дивіться в її журналі."
 agent_restarted_during_pairing = "Фонову службу перезапущено. Спробуйте підключити ще раз."
+elevated_notice = "OpenLogi працює від імені адміністратора. Програми, відкриті комбінаціями клавіш, також запускаються так."
+restart_in_normal_mode = "Перезапустити у звичайному режимі"
 
 [updates]
 check_for_updates_dialog = "Перевірити наявність оновлень…"

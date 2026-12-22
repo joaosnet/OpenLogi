@@ -1157,6 +1157,21 @@ impl Request for StopFlowPairing {
     fn deliver(self, _: Result<Self::Answer, Unavailable>, _: &UpdateSender) {}
 }
 
+/// Restart the agent and GUI without administrator rights. The agent answers
+/// nothing: it acts only while elevated, and the GUI relaunches itself, so an
+/// unreachable agent has nothing to restart.
+pub struct RestartUnelevated;
+
+impl Request for RestartUnelevated {
+    type Answer = ();
+
+    async fn call(&self, client: &AgentClient) -> Result<Self::Answer, RpcError> {
+        client.restart_unelevated(context::current()).await
+    }
+
+    fn deliver(self, _: Result<Self::Answer, Unavailable>, _: &UpdateSender) {}
+}
+
 /// Remove one pairing from its receiver, answered as
 /// [`GuiUpdate::DeviceUnpaired`] so local state changes only once the
 /// receiver has let the pairing go.
@@ -1297,6 +1312,7 @@ commands! {
     ConfirmFlowPairing,
     CancelFlowPairing,
     StopFlowPairing,
+    RestartUnelevated,
     #[cfg(all(target_os = "macos", debug_assertions))]
     PollEventMonitor,
 }

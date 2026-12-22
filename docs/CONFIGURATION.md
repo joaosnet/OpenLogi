@@ -146,6 +146,10 @@ optional physical device key.
   action returns when the last frame is posted, about 315 ms later. With the
   setting off, the agent posts two frames and the Dock changes Space at once.
   A change applies from the next switch. Windows and Linux ignore the setting.
+- `elevation_notice` (default `true`, Windows only): while OpenLogi runs as
+  administrator, the main window shows a notice with a "Restart in normal mode"
+  button. The button closes OpenLogi and starts it again without administrator
+  rights. Off hides the notice; the agent still runs elevated.
 
 `[devices."<physical-key>"]` contains per-device state. Receiver keys look like
 `receiver:<receiver-id>:slot:<number>`; direct, raw-HID, and camera devices use

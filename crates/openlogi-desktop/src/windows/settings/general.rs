@@ -11,8 +11,9 @@ use crate::ui::theme::FocusRingStyle as _;
 use crate::ui::theme::PressableStyle as _;
 use crate::ui::theme::Typography as _;
 use gpui_kit::base::Button as BaseButton;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::radio::{Radio, RadioGroup};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{Disableable as _, Sizable as _};
 use openlogi_core::config::MouseProfileTarget;
 
 use crate::features::pointer::momentum::MomentumPanel;
@@ -97,6 +98,12 @@ pub(super) fn general_page(
     let group = group
         .item(low_battery_notifications_item())
         .item(lock_key_notifications_item());
+    // Only Windows runs elevated and offers a restart out of it.
+    let group = if cfg!(target_os = "windows") {
+        group.item(elevation_notice_item())
+    } else {
+        group
+    };
 
     // Momentum scrolling's app-wide default. A mouse can set its own on its
     // Pointer tab; the card counts those.
@@ -209,6 +216,29 @@ fn lock_key_notifications_item() -> SettingItem {
     } else {
         tr!("app.lock_key_notifications_description")
     })
+}
+
+/// The switch for the administrator-mode notice in the main window.
+fn elevation_notice_item() -> SettingItem {
+    SettingItem::new(
+        tr!("app.elevation_notice"),
+        SettingField::render(|options, _, cx| {
+            let enabled = AppState::try_read(cx).is_some_and(|s| s.app_settings().elevation_notice);
+            gpui::div()
+                .debug_selector(|| "elevation-notice-switch".into())
+                .child(
+                    Switch::new("elevation-notice")
+                        .accessibility_label(tr!("app.elevation_notice"))
+                        .checked(enabled)
+                        .disabled(options.is_disabled())
+                        .with_size(options.size())
+                        .on_click(|checked: &bool, _, cx| {
+                            AppState::apply(cx, |state| state.commit_elevation_notice(*checked));
+                        }),
+                )
+        }),
+    )
+    .description(tr!("app.elevation_notice_description"))
 }
 
 /// A sensitivity slider laid out as the device pages lay theirs out — label
@@ -363,6 +393,54 @@ mod tests {
                 window.remove_window();
             });
         }
+        rust_i18n::set_locale("en");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[gpui::test]
+    fn the_administrator_notice_switch_turns_the_notice_off(cx: &mut TestAppContext) {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::register_builtin_themes(cx);
+        });
+        rust_i18n::set_locale("en");
+        let handle = cx.update(|cx| {
+            let config = Config::ephemeral();
+            let (commands, _) = tokio::sync::mpsc::unbounded_channel();
+            let resolver = AssetResolver::new();
+            let sources = Sources::in_memory(config, &resolver, commands);
+            AppState::set_global(cx.new(|_| AppState::new(sources)), cx);
+            settings::open(cx);
+            cx.global::<WindowRegistry>().settings.unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        // The row sits below the fold at the 640-pixel height the other tests use.
+        visual.simulate_resize(size(px(920.), px(1100.)));
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        let switch = visual.debug_bounds("elevation-notice-switch").unwrap();
+        let viewport = Bounds::new(point(px(0.), px(0.)), size(px(920.), px(1100.)));
+        assert!(viewport.contains(&switch.origin) && viewport.contains(&switch.bottom_right()));
+
+        visual.update(|_, cx| {
+            assert!(
+                AppState::try_read(cx)
+                    .unwrap()
+                    .app_settings()
+                    .elevation_notice
+            );
+        });
+        visual.simulate_click(switch.center(), Modifiers::default());
+        visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(
+                !AppState::try_read(cx)
+                    .unwrap()
+                    .app_settings()
+                    .elevation_notice
+            );
+            window.remove_window();
+        });
         rust_i18n::set_locale("en");
     }
 }

@@ -40,6 +40,7 @@ use succession::Compat;
 
 use self::haptic_restore::RestoreLedger;
 use crate::pairing::PairingManager;
+use crate::shutdown::{ShutdownRequest, ShutdownRequestSender};
 // Brings `Listener::accept` into scope for the concrete listener `transport::bind`
 // returns; `as _` keeps it anonymous (method resolution only).
 use interprocess::local_socket::traits::tokio::Listener as _;
@@ -66,6 +67,8 @@ pub struct AgentServer {
     /// Forwards each connection's [`ClientKind`] declaration to the
     /// dormancy gate.
     pub demand: tokio::sync::mpsc::UnboundedSender<ClientKind>,
+    /// Hands the lifecycle owner a restart request from the GUI.
+    pub shutdown: ShutdownRequestSender,
 }
 
 impl AgentServer {
@@ -84,6 +87,7 @@ impl AgentServer {
         action_ring: Arc<ActionRingManager>,
         dispatcher: ActionDispatcher,
         backlight_overlay: BacklightOverlayManager,
+        shutdown: ShutdownRequestSender,
     ) -> (Self, tokio::sync::mpsc::UnboundedReceiver<ClientKind>) {
         let ring_haptics = RingHapticPlayer::spawn(shared.clone());
         let (demand, declarations) = tokio::sync::mpsc::unbounded_channel();
@@ -99,6 +103,7 @@ impl AgentServer {
                 ring_haptics,
                 backlight_overlay,
                 demand,
+                shutdown,
             },
             declarations,
         )
@@ -598,6 +603,20 @@ impl Agent for AgentServer {
         session_id: u64,
     ) -> Result<(), ActionRingCommandError> {
         self.action_ring.unhover(session_id)
+    }
+
+    async fn restart_unelevated(self, _: Context) {
+        if !self.observable.read(|snapshot| snapshot.status.elevated) {
+            debug!("restart without administrator rights skipped: agent is not elevated");
+            return;
+        }
+        if self
+            .shutdown
+            .send(ShutdownRequest::RestartUnelevated)
+            .is_err()
+        {
+            warn!("restart without administrator rights skipped: lifecycle is gone");
+        }
     }
 }
 

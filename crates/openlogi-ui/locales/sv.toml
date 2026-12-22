@@ -85,6 +85,8 @@ lock_key_notifications_description = "Visa kort på skärmen när ett tangentbor
 lock_key_notifications_description_macos = "Visa kort på skärmen när ett tangentbord slår på eller av Caps Lock."
 animate_desktop_switch = "Animera byte av skrivbord"
 animate_desktop_switch_description = "Föregående skrivbord och Nästa skrivbord glider till skrivbordet bredvid, som ett svep med tre fingrar. Stäng av för att byta direkt."
+elevation_notice = "Meddelande om administratorläge"
+elevation_notice_description = "Visa ett meddelande i OpenLogi-fönstret när det körs som administratör."
 openlogi = "OpenLogi"
 
 [device]
@@ -619,6 +621,8 @@ relaunch_openlogi = "Starta om OpenLogi"
 device_scanning_is_unavailable = "Enhetssökning är inte tillgänglig"
 device_scan_failure_description = "Bakgrundstjänsten kunde inte söka efter enheter. Se dess logg för mer information."
 agent_restarted_during_pairing = "Bakgrundstjänsten startades om. Försök para ihop igen."
+elevated_notice = "OpenLogi körs som administratör. Appar som öppnas med genvägar öppnas också så."
+restart_in_normal_mode = "Starta om i normalt läge"
 
 [updates]
 check_for_updates_dialog = "Sök efter uppdateringar…"

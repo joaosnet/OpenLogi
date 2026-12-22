@@ -193,7 +193,9 @@ pub use succession::Identity;
 ///      `Action::{EasySwitchChannel1, EasySwitchChannel2, EasySwitchChannel3}`
 ///      and `ActionRingIcon::{Channel1, Channel2, Channel3}` appended after
 ///      them — a device's move to another Easy-Switch channel, bound to a
-///      button or an Actions Ring slot.
+///      button or an Actions Ring slot. `AgentStatus::elevated` appended —
+///      the agent runs with administrator rights. `Agent::restart_unelevated`
+///      appended — restart the GUI and agent without them.
 pub const PROTOCOL_VERSION: u32 = 46;
 
 /// Environment variable through which the agent hands a supervised helper the
@@ -292,6 +294,9 @@ pub struct AgentStatus {
     pub secure_input: SecureInput,
     /// See [`VirtualKeyboardStatus`].
     pub virtual_keyboard: VirtualKeyboardStatus,
+    /// The agent process runs with administrator rights (Windows UAC full
+    /// token); always false elsewhere.
+    pub elevated: bool,
 }
 
 impl AgentStatus {
@@ -1263,4 +1268,8 @@ pub trait Agent {
     /// held trigger cancels instead of choosing the slot last reported by
     /// [`Agent::action_ring_hover`].
     async fn action_ring_unhover(session_id: u64) -> Result<(), ActionRingCommandError>;
+    /// Ask an elevated Windows agent to close the GUI, exit, and start the GUI
+    /// again without administrator rights. No-op when the agent is not
+    /// elevated.
+    async fn restart_unelevated();
 }
