@@ -497,19 +497,20 @@ fn shows_image(settings: &VirtualCameraSettings) -> bool {
 }
 
 /// The description under the virtual camera switch. Without the source installed
-/// the switch cannot be turned on, and on Windows 10 or older the reason is that.
+/// the switch cannot be turned on: Windows 10 or older has no virtual cameras, and
+/// on Windows 11 the user has to allow it first.
 #[must_use]
 fn virtual_camera_description(source: CameraSourceState) -> SharedString {
     match source {
         CameraSourceState::Unsupported => tr!("privacy.virtual_camera_needs_windows_11"),
-        CameraSourceState::NotInstalled | CameraSourceState::Installed => {
-            tr!("privacy.virtual_camera_description")
-        }
+        CameraSourceState::NotInstalled => tr!("privacy.virtual_camera_needs_permission"),
+        CameraSourceState::Installed => tr!("privacy.virtual_camera_description"),
     }
 }
 
 /// The virtual camera switch. It is disabled only while the camera source is
 /// not installed and the setting is off, so a switch that is on can always be turned off.
+/// Beside it is the button that allows the virtual camera, or removes it while it is off.
 fn virtual_camera_switch_item(source: CameraSourceState) -> SettingItem {
     let installed = source == CameraSourceState::Installed;
     SettingItem::new(
@@ -517,22 +518,58 @@ fn virtual_camera_switch_item(source: CameraSourceState) -> SettingItem {
         SettingField::render(move |_, _, cx| {
             let enabled = AppState::try_read(cx)
                 .is_some_and(|state| state.app_settings().privacy.virtual_camera.enabled);
+            let button = match source {
+                CameraSourceState::NotInstalled => Some(virtual_camera_button(
+                    "privacy-virtual-camera-allow",
+                    tr!("privacy.allow"),
+                    CameraPermissionRequest::AllowVirtualCamera,
+                )),
+                CameraSourceState::Installed if !enabled => Some(virtual_camera_button(
+                    "privacy-virtual-camera-remove",
+                    tr!("privacy.remove"),
+                    CameraPermissionRequest::RemoveVirtualCamera,
+                )),
+                CameraSourceState::Installed | CameraSourceState::Unsupported => None,
+            };
             gpui::div()
-                .debug_selector(|| "privacy-virtual-camera-switch".into())
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(button)
                 .child(
-                    Switch::new("privacy-virtual-camera-switch")
-                        .accessibility_label(tr!("privacy.virtual_camera"))
-                        .checked(enabled)
-                        .disabled(!installed && !enabled)
-                        .on_click(move |checked: &bool, _, cx| {
-                            AppState::apply(cx, |state| {
-                                state.commit_virtual_camera_enabled(*checked)
-                            });
-                        }),
+                    gpui::div()
+                        .debug_selector(|| "privacy-virtual-camera-switch".into())
+                        .child(
+                            Switch::new("privacy-virtual-camera-switch")
+                                .accessibility_label(tr!("privacy.virtual_camera"))
+                                .checked(enabled)
+                                .disabled(!installed && !enabled)
+                                .on_click(move |checked: &bool, _, cx| {
+                                    AppState::apply(cx, |state| {
+                                        state.commit_virtual_camera_enabled(*checked)
+                                    });
+                                }),
+                        ),
                 )
         }),
     )
     .description(virtual_camera_description(source))
+}
+
+/// The button that asks Windows to allow or remove the virtual camera. `selector`
+/// is the test hook on it.
+fn virtual_camera_button(
+    selector: &'static str,
+    label: SharedString,
+    request: CameraPermissionRequest,
+) -> gpui::Div {
+    gpui::div().debug_selector(move || selector.into()).child(
+        control_button(selector)
+            .label(label)
+            .on_click(move |_, _, cx| {
+                AppState::request_camera_permission(cx, request.clone());
+            }),
+    )
 }
 
 /// The connected cameras, the ones the virtual camera can show.
@@ -842,6 +879,7 @@ fn preview_item(image: Option<PathBuf>, fit: ImageFit) -> SettingItem {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
 
     use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, px, size};
     use openlogi_core::config::{
@@ -849,15 +887,26 @@ mod tests {
         PlaceholderFallback, PrivacySettings,
     };
     use openlogi_hook::{
-        CameraConnection, CameraPermission, CameraPower, CameraSourceState, Microphone,
-        MicrophoneConnection, MuteState, SystemCamera, camera_key,
+        CameraConnection, CameraPermission, CameraPower, CameraSourceState, ElevatedRun,
+        Microphone, MicrophoneConnection, MuteState, SystemCamera, camera_key,
     };
 
     use super::super::{SettingsPage, SettingsView};
     use super::{is_supported_image, shows_image, virtual_camera_description};
     use crate::services::assets::AssetResolver;
     use crate::services::i18n::LOCALE_LOCK;
+    use crate::state::tests::system_cameras::FakeRunner;
     use crate::state::{AppState, Sources};
+
+    /// A camera read that finds nothing, so no test reads the real devices.
+    fn no_cameras() -> (Vec<SystemCamera>, CameraPermission) {
+        (Vec::new(), CameraPermission::default())
+    }
+
+    /// A camera source read that finds nothing.
+    fn no_camera_source() -> CameraSourceState {
+        CameraSourceState::NotInstalled
+    }
 
     fn microphone(id: &str, name: &str) -> Microphone {
         Microphone {
@@ -1119,6 +1168,61 @@ mod tests {
         }
     }
 
+    /// The virtual camera has its own consent: its button asks for the camera
+    /// source alone, and removing it is offered only while the camera is off.
+    #[gpui::test]
+    fn the_virtual_camera_is_allowed_and_removed_on_its_own(cx: &mut TestAppContext) {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        for (source, enabled, button) in [
+            (CameraSourceState::Unsupported, false, None),
+            (
+                CameraSourceState::NotInstalled,
+                false,
+                Some(("privacy-virtual-camera-allow", "allow-virtual-camera")),
+            ),
+            (
+                CameraSourceState::Installed,
+                false,
+                Some(("privacy-virtual-camera-remove", "remove-virtual-camera")),
+            ),
+            (CameraSourceState::Installed, true, None),
+        ] {
+            let mut visual = open_virtual_camera(
+                cx,
+                source,
+                enabled,
+                CameraPlaceholder::Black,
+                PlaceholderFallback::Black,
+                None,
+            );
+            let fake = FakeRunner::answering(Ok(ElevatedRun::Declined));
+            let runner = Arc::clone(&fake);
+            visual.update(|_, cx| {
+                AppState::update(cx, |state, _| {
+                    state.set_camera_runner(runner);
+                    state.set_camera_reader(no_cameras);
+                    state.set_camera_source_reader(no_camera_source);
+                });
+            });
+
+            let mut expected = Vec::new();
+            for selector in [
+                "privacy-virtual-camera-allow",
+                "privacy-virtual-camera-remove",
+            ] {
+                let bounds = visual.debug_bounds(selector);
+                let verb = button.and_then(|(shown, verb)| (shown == selector).then_some(verb));
+                assert_eq!(bounds.is_some(), verb.is_some(), "{source:?} {selector}");
+                if let (Some(bounds), Some(verb)) = (bounds, verb) {
+                    visual.simulate_click(bounds.center(), Modifiers::default());
+                    visual.run_until_parked();
+                    expected.push(vec!["camera-permission".to_owned(), verb.to_owned()]);
+                }
+            }
+            assert_eq!(*fake.calls.lock().unwrap(), expected, "{source:?}");
+        }
+    }
+
     /// A virtual camera that is already on can be turned off even when its source
     /// is no longer installed.
     #[gpui::test]
@@ -1286,7 +1390,7 @@ mod tests {
         );
         assert_eq!(
             virtual_camera_description(CameraSourceState::NotInstalled),
-            tr!("privacy.virtual_camera_description")
+            tr!("privacy.virtual_camera_needs_permission")
         );
         assert_eq!(
             virtual_camera_description(CameraSourceState::Installed),

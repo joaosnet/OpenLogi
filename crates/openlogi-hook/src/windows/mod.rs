@@ -9,6 +9,8 @@ mod scroll_direction;
 mod worker;
 
 #[cfg(target_os = "windows")]
+pub(crate) mod account;
+#[cfg(target_os = "windows")]
 pub(crate) mod camera_devices;
 #[cfg(target_os = "windows")]
 pub(crate) mod camera_source;

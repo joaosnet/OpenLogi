@@ -1,9 +1,15 @@
 //! The elevated helper mode: `openlogi-agent.exe camera-permission <verb>`.
 //!
-//! Registering the camera switch tasks needs administrator rights, so the GUI
-//! starts this mode elevated, once, and the process answers and exits before
-//! the agent starts anything: no log file, no single-instance lock, no config,
-//! no runtime.
+//! Registering the camera switch tasks and installing the virtual camera need
+//! administrator rights, so the GUI starts this mode elevated, once per consent,
+//! and the process answers and exits before the agent starts anything: no log
+//! file, no single-instance lock, no config, no runtime.
+//!
+//! The two consents are separate: `allow` and `allow-camera` only register switch
+//! tasks, `allow-virtual-camera` only installs the camera source, and `remove` and
+//! `remove-virtual-camera` undo one without the other. The verbs that allow tasks
+//! take the SID of the user who asked, because Windows may run this process as
+//! another administrator.
 //!
 //! The answer is an exit code plus a result file at `<Program Files>\OpenLogi\
 //! camera-permission.log` (see `write_camera_report` in `openlogi_hook`). An
@@ -34,24 +40,32 @@ const EXIT_OK: i32 = 0;
 const EXIT_INVALID: i32 = 2;
 /// Exit code: the process is not elevated, so nothing was changed.
 const EXIT_NOT_ELEVATED: i32 = 3;
-/// Exit code: registering the switch tasks failed. Nothing new is left behind.
+/// Exit code: the switch tasks were not registered, or not removed.
 const EXIT_TASKS_FAILED: i32 = 4;
-/// Exit code: the tasks were registered but the camera source did not install.
-/// The tasks this run added were removed again.
+/// Exit code: the camera source did not install, or was not removed.
 const EXIT_SOURCE_FAILED: i32 = 5;
-/// Exit code: removal failed for both the switch tasks and the camera source.
-const EXIT_BOTH_FAILED: i32 = 6;
 
 /// What the elevated helper was asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
-    /// Register the switch tasks of every camera listed now, and install the
-    /// camera source when it ships next to the agent.
-    Allow,
-    /// Register the switch tasks of one camera, by its instance id.
-    AllowCamera(String),
-    /// Remove every switch task OpenLogi registered, and the camera source.
+    /// Register the switch tasks of every camera listed now.
+    Allow {
+        /// The SID of the only user, besides administrators, who may start them.
+        account: String,
+    },
+    /// Register the switch tasks of one camera.
+    AllowCamera {
+        /// The SID of the only user, besides administrators, who may start them.
+        account: String,
+        /// The instance id of the camera.
+        id: String,
+    },
+    /// Install the camera source that ships next to the agent.
+    AllowVirtualCamera,
+    /// Remove every switch task OpenLogi registered.
     Remove,
+    /// Remove the camera source.
+    RemoveVirtualCamera,
     /// The arguments start with the subcommand word but name no known verb.
     Invalid,
 }
@@ -62,9 +76,16 @@ pub enum Request {
 pub fn parse(arguments: &[String]) -> Option<Request> {
     match arguments {
         [command, rest @ ..] if command == COMMAND => Some(match rest {
-            [verb] if verb == "allow" => Request::Allow,
-            [verb, id] if verb == "allow-camera" => Request::AllowCamera(id.clone()),
+            [verb, account] if verb == "allow" => Request::Allow {
+                account: account.clone(),
+            },
+            [verb, account, id] if verb == "allow-camera" => Request::AllowCamera {
+                account: account.clone(),
+                id: id.clone(),
+            },
+            [verb] if verb == "allow-virtual-camera" => Request::AllowVirtualCamera,
             [verb] if verb == "remove" => Request::Remove,
+            [verb] if verb == "remove-virtual-camera" => Request::RemoveVirtualCamera,
             _ => Request::Invalid,
         }),
         _ => None,
@@ -93,9 +114,9 @@ trait Steps {
     fn camera_ids(&self) -> Vec<String>;
     /// Whether the switch tasks of `id` are already registered.
     fn is_permitted(&self, id: &str) -> bool;
-    /// Registers the switch tasks of `ids`. Every refused task is one entry of the
-    /// error, so each becomes its own report line.
-    fn allow_tasks(&self, ids: &[String]) -> Result<(), Vec<String>>;
+    /// Registers the switch tasks of `ids` for the user `account`. Every refused
+    /// task is one entry of the error, so each becomes its own report line.
+    fn allow_tasks(&self, ids: &[String], account: &str) -> Result<(), Vec<String>>;
     /// Deletes the switch tasks of `ids` only.
     fn forget_tasks(&self, ids: &[String]) -> Result<(), String>;
     /// Removes every switch task OpenLogi registered.
@@ -131,8 +152,8 @@ impl Steps for Machine {
         camera_permission().covers(id)
     }
 
-    fn allow_tasks(&self, ids: &[String]) -> Result<(), Vec<String>> {
-        allow_camera_switching(ids).map_err(|error| match error {
+    fn allow_tasks(&self, ids: &[String], account: &str) -> Result<(), Vec<String>> {
+        allow_camera_switching(ids, account).map_err(|error| match error {
             CameraError::TaskFailures(failures) => failures,
             other => vec![other.to_string()],
         })
@@ -185,14 +206,21 @@ fn answer_with(request: Request, steps: &impl Steps) -> i32 {
     // written again below only when a step fails.
     steps.write_report(&[]);
     let (lines, code) = match request {
-        Request::Allow => {
+        Request::Allow { account } => {
             let ids = steps.camera_ids();
-            allow_request(steps, "allow", &ids, true)
+            allow_request(steps, "allow", &ids, &account)
         }
-        Request::AllowCamera(id) => {
-            allow_request(steps, "allow-camera", std::slice::from_ref(&id), false)
+        Request::AllowCamera { account, id } => {
+            allow_request(steps, "allow-camera", std::slice::from_ref(&id), &account)
         }
-        Request::Remove => remove_everything(steps),
+        Request::AllowVirtualCamera => install_virtual_camera(steps),
+        Request::Remove => removal("remove", "tasks", steps.remove_tasks(), EXIT_TASKS_FAILED),
+        Request::RemoveVirtualCamera => removal(
+            "remove-virtual-camera",
+            "source",
+            steps.remove_source(),
+            EXIT_SOURCE_FAILED,
+        ),
         Request::Invalid => return EXIT_INVALID,
     };
     steps.write_report(&lines);
@@ -204,45 +232,32 @@ fn report_line(verb: &str, step: &str, error: &str) -> String {
     format!("{verb}\t{step}\t{error}")
 }
 
-/// Registers the switch tasks of `ids`, then (when `with_source`) installs the
-/// camera source.
+/// Registers the switch tasks of `ids` for the user `account`.
 ///
 /// Rollback rule: a failed allow leaves nothing new behind. The switch tasks of
 /// an id are removed again when this request was the one that registered them,
-/// meaning the id was not permitted before the run. A camera source that was
-/// installed before the run stays. A camera source this run installed is removed
-/// again when its install fails. A failed rollback is reported as a `rollback`
-/// line, and the exit code still names the step that failed first.
+/// meaning the id was not permitted before the run. A failed rollback is reported
+/// as a `rollback` line, and the exit code still names the step that failed first.
 fn allow_request(
     steps: &impl Steps,
     verb: &str,
     ids: &[String],
-    with_source: bool,
+    account: &str,
 ) -> (Vec<String>, i32) {
     let new_ids: Vec<String> = ids
         .iter()
         .filter(|id| !steps.is_permitted(id))
         .cloned()
         .collect();
-    let source_before = steps.source_state() == CameraSourceState::Installed;
-    let mut lines = Vec::new();
-
-    if let Err(failures) = steps.allow_tasks(ids) {
-        for failure in &failures {
-            lines.push(report_line(verb, "tasks", failure));
-        }
-        roll_back_tasks(steps, verb, &new_ids, &mut lines);
-        return (lines, EXIT_TASKS_FAILED);
-    }
-    if with_source && let Err(error) = install_source_if_shipped(steps) {
-        lines.push(report_line(verb, "source", &error));
-        if !source_before && let Err(error) = steps.remove_source() {
-            lines.push(report_line(verb, "rollback", &error));
-        }
-        roll_back_tasks(steps, verb, &new_ids, &mut lines);
-        return (lines, EXIT_SOURCE_FAILED);
-    }
-    (lines, EXIT_OK)
+    let Err(failures) = steps.allow_tasks(ids, account) else {
+        return (Vec::new(), EXIT_OK);
+    };
+    let mut lines = failures
+        .iter()
+        .map(|failure| report_line(verb, "tasks", failure))
+        .collect();
+    roll_back_tasks(steps, verb, &new_ids, &mut lines);
+    (lines, EXIT_TASKS_FAILED)
 }
 
 /// Deletes the switch tasks that this request registered. Nothing to delete is
@@ -256,37 +271,48 @@ fn roll_back_tasks(steps: &impl Steps, verb: &str, new_ids: &[String], lines: &m
     }
 }
 
-/// Installs the camera source when the system supports it and the DLL exists.
-/// Nothing to install counts as success.
-fn install_source_if_shipped(steps: &impl Steps) -> Result<(), String> {
-    if steps.source_state() == CameraSourceState::Unsupported {
-        return Ok(());
+/// Installs the camera source, and nothing else. The user asked for exactly this,
+/// so a system or an install without it is a failure. A source that this run
+/// installed only in part is removed again; one that was there before stays.
+fn install_virtual_camera(steps: &impl Steps) -> (Vec<String>, i32) {
+    const VERB: &str = "allow-virtual-camera";
+    let failed = |error: &str| vec![report_line(VERB, "source", error)];
+    let before = steps.source_state();
+    if before == CameraSourceState::Unsupported {
+        return (
+            failed("this version of Windows has no virtual cameras"),
+            EXIT_SOURCE_FAILED,
+        );
     }
-    match steps.source_dll() {
-        Some(dll) => steps.install_source(&dll),
-        None => Ok(()),
+    let Some(dll) = steps.source_dll() else {
+        return (
+            failed(&format!("{SOURCE_DLL_NAME} is not next to the agent")),
+            EXIT_SOURCE_FAILED,
+        );
+    };
+    let Err(error) = steps.install_source(&dll) else {
+        return (Vec::new(), EXIT_OK);
+    };
+    let mut lines = failed(&error);
+    if before != CameraSourceState::Installed
+        && let Err(error) = steps.remove_source()
+    {
+        lines.push(report_line(VERB, "rollback", &error));
     }
+    (lines, EXIT_SOURCE_FAILED)
 }
 
-/// Removes the switch tasks and the camera source. Both are attempted even when
-/// the first fails. The exit code names which of the two failed.
-fn remove_everything(steps: &impl Steps) -> (Vec<String>, i32) {
-    let mut lines = Vec::new();
-    let tasks = steps.remove_tasks();
-    if let Err(error) = &tasks {
-        lines.push(report_line("remove", "tasks", error));
+/// The report lines and the exit code of one removal, which fails with `failure`.
+fn removal(
+    verb: &str,
+    step: &str,
+    outcome: Result<(), String>,
+    failure: i32,
+) -> (Vec<String>, i32) {
+    match outcome {
+        Ok(()) => (Vec::new(), EXIT_OK),
+        Err(error) => (vec![report_line(verb, step, &error)], failure),
     }
-    let source = steps.remove_source();
-    if let Err(error) = &source {
-        lines.push(report_line("remove", "source", error));
-    }
-    let code = match (tasks.is_err(), source.is_err()) {
-        (false, false) => EXIT_OK,
-        (true, false) => EXIT_TASKS_FAILED,
-        (false, true) => EXIT_SOURCE_FAILED,
-        (true, true) => EXIT_BOTH_FAILED,
-    };
-    (lines, code)
 }
 
 #[cfg(test)]
@@ -297,9 +323,24 @@ mod tests {
     use openlogi_hook::CameraSourceState;
 
     use super::{
-        EXIT_BOTH_FAILED, EXIT_INVALID, EXIT_NOT_ELEVATED, EXIT_OK, EXIT_SOURCE_FAILED,
-        EXIT_TASKS_FAILED, Request, Steps, answer_with, parse,
+        EXIT_INVALID, EXIT_NOT_ELEVATED, EXIT_OK, EXIT_SOURCE_FAILED, EXIT_TASKS_FAILED, Request,
+        Steps, answer_with, parse,
     };
+
+    const ACCOUNT: &str = "S-1-5-21-1-2-3-1001";
+
+    fn allow() -> Request {
+        Request::Allow {
+            account: ACCOUNT.to_owned(),
+        }
+    }
+
+    fn allow_camera(id: &str) -> Request {
+        Request::AllowCamera {
+            account: ACCOUNT.to_owned(),
+            id: id.to_owned(),
+        }
+    }
 
     fn args(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
@@ -380,7 +421,8 @@ mod tests {
             self.permitted.iter().any(|permitted| permitted == id)
         }
 
-        fn allow_tasks(&self, ids: &[String]) -> Result<(), Vec<String>> {
+        fn allow_tasks(&self, ids: &[String], account: &str) -> Result<(), Vec<String>> {
+            assert_eq!(account, ACCOUNT, "the tasks are for the user who asked");
             self.log(format!("allow:{}", ids.join(",")));
             if ids.is_empty() {
                 return Err(vec!["not a physical camera of this PC".to_owned()]);
@@ -426,18 +468,31 @@ mod tests {
     }
 
     #[test]
-    fn the_three_verbs_are_parsed() {
+    fn every_verb_is_parsed() {
         assert_eq!(
-            parse(&args(&["camera-permission", "allow"])),
-            Some(Request::Allow)
+            parse(&args(&["camera-permission", "allow", ACCOUNT])),
+            Some(allow())
         );
         assert_eq!(
-            parse(&args(&["camera-permission", "allow-camera", "USB\\VID_1"])),
-            Some(Request::AllowCamera("USB\\VID_1".to_owned()))
+            parse(&args(&[
+                "camera-permission",
+                "allow-camera",
+                ACCOUNT,
+                "USB\\VID_1"
+            ])),
+            Some(allow_camera("USB\\VID_1"))
+        );
+        assert_eq!(
+            parse(&args(&["camera-permission", "allow-virtual-camera"])),
+            Some(Request::AllowVirtualCamera)
         );
         assert_eq!(
             parse(&args(&["camera-permission", "remove"])),
             Some(Request::Remove)
+        );
+        assert_eq!(
+            parse(&args(&["camera-permission", "remove-virtual-camera"])),
+            Some(Request::RemoveVirtualCamera)
         );
     }
 
@@ -450,69 +505,64 @@ mod tests {
 
     #[test]
     fn an_unknown_or_malformed_verb_is_invalid() {
-        assert_eq!(parse(&args(&["camera-permission"])), Some(Request::Invalid));
-        assert_eq!(
-            parse(&args(&["camera-permission", "deny"])),
-            Some(Request::Invalid)
-        );
-        assert_eq!(
-            parse(&args(&["camera-permission", "allow", "extra"])),
-            Some(Request::Invalid)
-        );
-        assert_eq!(
-            parse(&args(&["camera-permission", "allow-camera"])),
-            Some(Request::Invalid)
-        );
-        assert_eq!(
-            parse(&args(&["camera-permission", "remove", "x"])),
-            Some(Request::Invalid)
-        );
+        for words in [
+            &["camera-permission"][..],
+            &["camera-permission", "deny"],
+            // A request that names no account is refused, never widened.
+            &["camera-permission", "allow"],
+            &["camera-permission", "allow", ACCOUNT, "extra"],
+            &["camera-permission", "allow-camera"],
+            &["camera-permission", "allow-camera", "USB\\VID_1"],
+            &["camera-permission", "allow-virtual-camera", "x"],
+            &["camera-permission", "remove", "x"],
+        ] {
+            assert_eq!(parse(&args(words)), Some(Request::Invalid), "{words:?}");
+        }
     }
 
     #[test]
-    fn allow_registers_the_tasks_and_installs_the_shipped_source() {
+    fn allowing_the_switch_never_installs_the_virtual_camera() {
         let fake = Fake::fresh();
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_OK);
+        assert_eq!(answer_with(allow(), &fake), EXIT_OK);
         assert_eq!(
             fake.calls(),
-            vec![
-                "ids".to_owned(),
-                "allow:cam-1".to_owned(),
-                format!(
-                    "install:{}",
-                    r"C:\Program Files\OpenLogi\openlogi_camera_source.dll"
-                ),
-            ]
+            vec!["ids".to_owned(), "allow:cam-1".to_owned()]
         );
         assert!(fake.report().is_empty(), "a success leaves an empty report");
     }
 
     #[test]
-    fn allow_skips_the_install_on_an_unsupported_system() {
-        let fake = Fake {
-            state: CameraSourceState::Unsupported,
-            ..Fake::ready()
-        };
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_OK);
-        assert!(
-            fake.calls()
-                .iter()
-                .all(|call| !call.starts_with("install:"))
+    fn allowing_the_virtual_camera_only_installs_its_source() {
+        let fake = Fake::fresh();
+        assert_eq!(answer_with(Request::AllowVirtualCamera, &fake), EXIT_OK);
+        assert_eq!(
+            fake.calls(),
+            vec![format!(
+                "install:{}",
+                r"C:\Program Files\OpenLogi\openlogi_camera_source.dll"
+            )]
         );
+        assert!(fake.report().is_empty(), "a success leaves an empty report");
     }
 
     #[test]
-    fn allow_skips_the_install_when_no_dll_ships_next_to_the_agent() {
-        let fake = Fake {
+    fn a_virtual_camera_that_cannot_be_installed_here_is_a_failure() {
+        let unsupported = Fake {
+            state: CameraSourceState::Unsupported,
+            ..Fake::ready()
+        };
+        let not_shipped = Fake {
             dll: None,
             ..Fake::fresh()
         };
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_OK);
-        assert!(
-            fake.calls()
-                .iter()
-                .all(|call| !call.starts_with("install:"))
-        );
+        for fake in [unsupported, not_shipped] {
+            assert_eq!(
+                answer_with(Request::AllowVirtualCamera, &fake),
+                EXIT_SOURCE_FAILED
+            );
+            assert!(fake.calls().is_empty(), "nothing is installed or removed");
+            assert_eq!(fake.report().len(), 1, "the reason is reported");
+        }
     }
 
     #[test]
@@ -521,7 +571,7 @@ mod tests {
             allow_error: vec!["Access is denied. (0x80070005)".to_owned()],
             ..Fake::fresh()
         };
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_TASKS_FAILED);
+        assert_eq!(answer_with(allow(), &fake), EXIT_TASKS_FAILED);
         assert_eq!(
             fake.report(),
             vec!["allow\ttasks\tAccess is denied. (0x80070005)".to_owned()]
@@ -542,7 +592,7 @@ mod tests {
             ids: vec!["cam-1".to_owned(), "cam-2".to_owned()],
             ..Fake::fresh()
         };
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_TASKS_FAILED);
+        assert_eq!(answer_with(allow(), &fake), EXIT_TASKS_FAILED);
         assert!(fake.calls().contains(&"forget:cam-2".to_owned()));
         assert!(
             fake.calls()
@@ -554,18 +604,25 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_source_install_rolls_back_the_tasks_this_run_added() {
+    fn a_failed_source_install_is_undone_and_leaves_the_tasks_alone() {
         let fake = Fake {
             install_error: Some("copy failed".to_owned()),
+            remove_source_error: Some("in use".to_owned()),
             ..Fake::fresh()
         };
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_SOURCE_FAILED);
-        assert!(
-            fake.calls().contains(&"forget:cam-1".to_owned()),
-            "tasks this run added are removed again"
+        assert_eq!(
+            answer_with(Request::AllowVirtualCamera, &fake),
+            EXIT_SOURCE_FAILED
         );
-        assert!(fake.calls().contains(&"remove-source".to_owned()));
-        assert_eq!(fake.report(), vec!["allow\tsource\tcopy failed".to_owned()]);
+        assert_eq!(fake.calls().last(), Some(&"remove-source".to_owned()));
+        assert!(!fake.calls().iter().any(|call| call.starts_with("forget:")));
+        assert_eq!(
+            fake.report(),
+            vec![
+                "allow-virtual-camera\tsource\tcopy failed".to_owned(),
+                "allow-virtual-camera\trollback\tin use".to_owned(),
+            ]
+        );
     }
 
     #[test]
@@ -574,12 +631,11 @@ mod tests {
             install_error: Some("copy failed".to_owned()),
             ..Fake::ready()
         };
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_SOURCE_FAILED);
-        assert!(
-            !fake.calls().contains(&"remove-source".to_owned()),
-            "the source was installed before this run"
+        assert_eq!(
+            answer_with(Request::AllowVirtualCamera, &fake),
+            EXIT_SOURCE_FAILED
         );
-        assert!(fake.calls().contains(&"forget:cam-1".to_owned()));
+        assert!(!fake.calls().contains(&"remove-source".to_owned()));
     }
 
     #[test]
@@ -589,7 +645,7 @@ mod tests {
             forget_error: Some("the task is busy".to_owned()),
             ..Fake::fresh()
         };
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_TASKS_FAILED);
+        assert_eq!(answer_with(allow(), &fake), EXIT_TASKS_FAILED);
         assert_eq!(
             fake.report(),
             vec![
@@ -605,7 +661,7 @@ mod tests {
             ids: Vec::new(),
             ..Fake::fresh()
         };
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_TASKS_FAILED);
+        assert_eq!(answer_with(allow(), &fake), EXIT_TASKS_FAILED);
         assert_eq!(
             fake.report(),
             vec!["allow\ttasks\tnot a physical camera of this PC".to_owned()]
@@ -620,7 +676,7 @@ mod tests {
     #[test]
     fn allow_camera_registers_one_camera_and_leaves_the_source_alone() {
         let fake = Fake::fresh();
-        let request = Request::AllowCamera("USB\\VID_1".to_owned());
+        let request = allow_camera("USB\\VID_1");
         assert_eq!(answer_with(request, &fake), EXIT_OK);
         assert_eq!(fake.calls(), vec!["allow:USB\\VID_1".to_owned()]);
     }
@@ -631,7 +687,7 @@ mod tests {
             allow_error: vec!["denied".to_owned()],
             ..Fake::fresh()
         };
-        let request = Request::AllowCamera("USB\\VID_1".to_owned());
+        let request = allow_camera("USB\\VID_1");
         assert_eq!(answer_with(request, &fake), EXIT_TASKS_FAILED);
         assert_eq!(
             fake.report(),
@@ -640,46 +696,32 @@ mod tests {
     }
 
     #[test]
-    fn remove_attempts_both_steps_and_names_the_one_that_failed() {
-        let fake = Fake::ready();
-        assert_eq!(answer_with(Request::Remove, &fake), EXIT_OK);
-        assert_eq!(
-            fake.calls(),
-            vec!["remove-tasks".to_owned(), "remove-source".to_owned()]
-        );
+    fn each_removal_undoes_only_its_own_consent() {
+        let tasks = Fake::ready();
+        assert_eq!(answer_with(Request::Remove, &tasks), EXIT_OK);
+        assert_eq!(tasks.calls(), vec!["remove-tasks".to_owned()]);
 
-        let tasks_fail = Fake {
+        let source = Fake::ready();
+        assert_eq!(answer_with(Request::RemoveVirtualCamera, &source), EXIT_OK);
+        assert_eq!(source.calls(), vec!["remove-source".to_owned()]);
+    }
+
+    #[test]
+    fn a_failed_removal_is_reported_with_its_os_text() {
+        let fake = Fake {
             remove_tasks_error: Some("denied".to_owned()),
-            ..Fake::ready()
-        };
-        assert_eq!(answer_with(Request::Remove, &tasks_fail), EXIT_TASKS_FAILED);
-        assert!(tasks_fail.calls().contains(&"remove-source".to_owned()));
-        assert_eq!(
-            tasks_fail.report(),
-            vec!["remove\ttasks\tdenied".to_owned()]
-        );
-
-        let source_fails = Fake {
             remove_source_error: Some("in use".to_owned()),
             ..Fake::ready()
         };
+        assert_eq!(answer_with(Request::Remove, &fake), EXIT_TASKS_FAILED);
+        assert_eq!(fake.report(), vec!["remove\ttasks\tdenied".to_owned()]);
         assert_eq!(
-            answer_with(Request::Remove, &source_fails),
+            answer_with(Request::RemoveVirtualCamera, &fake),
             EXIT_SOURCE_FAILED
         );
-
-        let both_fail = Fake {
-            remove_tasks_error: Some("denied".to_owned()),
-            remove_source_error: Some("in use".to_owned()),
-            ..Fake::ready()
-        };
-        assert_eq!(answer_with(Request::Remove, &both_fail), EXIT_BOTH_FAILED);
         assert_eq!(
-            both_fail.report(),
-            vec![
-                "remove\ttasks\tdenied".to_owned(),
-                "remove\tsource\tin use".to_owned(),
-            ]
+            fake.report(),
+            vec!["remove-virtual-camera\tsource\tin use".to_owned()]
         );
     }
 
@@ -690,7 +732,7 @@ mod tests {
             ..Fake::ready()
         };
         *fake.report.borrow_mut() = vec!["an earlier failure".to_owned()];
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_NOT_ELEVATED);
+        assert_eq!(answer_with(allow(), &fake), EXIT_NOT_ELEVATED);
         assert_eq!(answer_with(Request::Remove, &fake), EXIT_NOT_ELEVATED);
         assert!(
             fake.calls().is_empty(),
@@ -707,7 +749,7 @@ mod tests {
     fn an_elevated_run_clears_the_old_report_first() {
         let fake = Fake::fresh();
         *fake.report.borrow_mut() = vec!["an earlier failure".to_owned()];
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_OK);
+        assert_eq!(answer_with(allow(), &fake), EXIT_OK);
         assert!(fake.report().is_empty(), "a success leaves no report");
     }
 
@@ -720,7 +762,7 @@ mod tests {
             ],
             ..Fake::fresh()
         };
-        assert_eq!(answer_with(Request::Allow, &fake), EXIT_TASKS_FAILED);
+        assert_eq!(answer_with(allow(), &fake), EXIT_TASKS_FAILED);
         assert_eq!(
             fake.report(),
             vec![

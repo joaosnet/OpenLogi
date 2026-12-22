@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use thiserror::Error;
 
 #[cfg(target_os = "windows")]
-use crate::windows::{camera_devices, camera_tasks};
+use crate::windows::{account, camera_devices, camera_tasks};
 
 /// Whether Windows lets apps use a camera.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +78,9 @@ pub enum CameraError {
     /// The id is not a physical camera of this PC.
     #[error("not a physical camera of this PC")]
     InvalidCamera,
+    /// The account the permission is for is not a user of this PC.
+    #[error("not a user account of this PC")]
+    InvalidAccount,
     /// A Windows call failed.
     #[error("the Windows camera call failed: {0}")]
     Os(String),
@@ -132,20 +135,37 @@ pub fn request_camera_power(instance_id: &str, power: CameraPower) -> Result<(),
     }
 }
 
-/// Registers the switch tasks of each listed camera. Needs administrator rights;
-/// ids that are not connected physical cameras are skipped.
-///
-/// # Errors
-///
-/// Fails off Windows, or when Windows refuses to register a task.
-pub fn allow_camera_switching(cameras: &[String]) -> Result<(), CameraError> {
+/// The user this process runs as, in the form [`allow_camera_switching`] takes.
+/// Read it in the process of the person who asks: an elevated helper may run as
+/// another administrator. `None` off Windows or when Windows cannot say.
+#[must_use]
+pub fn camera_account() -> Option<String> {
     #[cfg(target_os = "windows")]
     {
-        camera_tasks::allow(cameras)
+        account::current_account_sid()
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = cameras;
+        None
+    }
+}
+
+/// Registers the switch tasks of each listed camera, which only the user `account`
+/// (from [`camera_account`]) and administrators can then start. Needs administrator
+/// rights; ids that are not connected physical cameras are skipped.
+///
+/// # Errors
+///
+/// Fails off Windows, when `account` is not a user, or when Windows refuses to
+/// register a task or to limit it to `account`.
+pub fn allow_camera_switching(cameras: &[String], account: &str) -> Result<(), CameraError> {
+    #[cfg(target_os = "windows")]
+    {
+        camera_tasks::allow(cameras, account)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (cameras, account);
         Err(CameraError::Unsupported)
     }
 }
@@ -155,7 +175,7 @@ pub fn allow_camera_switching(cameras: &[String]) -> Result<(), CameraError> {
 ///
 /// # Errors
 ///
-/// Fails off Windows, or when Windows refuses to delete a task.
+/// Fails off Windows, or when Windows cannot list the tasks or refuses to delete one.
 pub fn remove_camera_switching() -> Result<(), CameraError> {
     #[cfg(target_os = "windows")]
     {

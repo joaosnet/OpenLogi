@@ -1,7 +1,7 @@
 //! The scheduled tasks that switch one camera off or on: their names, their XML,
-//! reading the folder, and running or deleting them with `schtasks.exe`.
-//! Registering them is `task_registration`, through the Task Scheduler COM API,
-//! so the XML never touches disk.
+//! and reading the folder and running them with `schtasks.exe`. Registering and
+//! deleting them is `task_registration`, through the Task Scheduler COM API, so
+//! the XML never touches disk and a failed read is never taken for an empty folder.
 //!
 //! Every task runs as SYSTEM and runs only `pnputil.exe` with fixed arguments;
 //! the agent later only starts one by name. Nothing here runs a task.
@@ -18,7 +18,7 @@ use std::process::{Command, Output, Stdio};
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 use super::camera_devices::is_physical;
-use super::task_registration;
+use super::{account, task_registration};
 use crate::system_camera::{
     CameraError, CameraPermission, CameraPower, SystemCamera, camera_key, system_cameras,
 };
@@ -228,8 +228,10 @@ pub(crate) fn request(instance_id: &str, power: CameraPower) -> Result<(), Camer
     }
 }
 
-/// Registers the off and on tasks of every listed camera that is connected now.
-pub(crate) fn allow(cameras: &[String]) -> Result<(), CameraError> {
+/// Registers the off and on tasks of every listed camera that is connected now, for
+/// the user `account` only.
+pub(crate) fn allow(cameras: &[String], account: &str) -> Result<(), CameraError> {
+    let account = account::user_account(account).ok_or(CameraError::InvalidAccount)?;
     let present = system_cameras();
     let pnputil = system_tool("pnputil.exe")
         .ok_or_else(|| CameraError::Os("pnputil.exe was not found".to_owned()))?;
@@ -249,7 +251,7 @@ pub(crate) fn allow(cameras: &[String]) -> Result<(), CameraError> {
     if tasks.is_empty() {
         return Err(CameraError::InvalidCamera);
     }
-    task_registration::register_tasks(tasks)
+    task_registration::register_tasks(tasks, account)
 }
 
 /// Whether `camera` is the device named by `wanted`, ignoring ASCII case.
@@ -260,7 +262,7 @@ fn same_id(camera: &SystemCamera, wanted: &str) -> bool {
 /// Deletes every task under the folder, then the empty folder itself. A missing
 /// folder is success. A folder that cannot be deleted is logged and left alone.
 pub(crate) fn remove() -> Result<(), CameraError> {
-    delete_tasks(|_| true)?;
+    task_registration::delete_tasks(|_| true)?;
     if let Err(error) = task_registration::remove_camera_folder() {
         tracing::debug!(%error, "the empty camera task folder was not deleted");
     }
@@ -270,7 +272,8 @@ pub(crate) fn remove() -> Result<(), CameraError> {
 /// Deletes only the off and on tasks of `cameras` (matched by ASCII case-insensitive
 /// name), leaving the other tasks and the folder alone. Used to undo a failed allow.
 pub(crate) fn forget(cameras: &[String]) -> Result<(), CameraError> {
-    delete_tasks(|path| owned_by_any(path, cameras))
+    let cameras = cameras.to_vec();
+    task_registration::delete_tasks(move |path| owned_by_any(path, &cameras))
 }
 
 /// Whether `path` is the off or on task of one of `cameras`.
@@ -280,32 +283,6 @@ fn owned_by_any(path: &str, cameras: &[String]) -> bool {
             .into_iter()
             .any(|power| task_name(camera, power).eq_ignore_ascii_case(path))
     })
-}
-
-/// Deletes every listed task that `keep` accepts. Every task is attempted; the first
-/// failure is returned after the rest were tried. A missing folder is success.
-fn delete_tasks(keep: impl Fn(&str) -> bool) -> Result<(), CameraError> {
-    let schtasks = system_tool("schtasks.exe")
-        .ok_or_else(|| CameraError::Os("schtasks.exe was not found".to_owned()))?;
-    let Some(listing) = query_folder(&schtasks) else {
-        return Err(CameraError::Os("schtasks.exe could not start".to_owned()));
-    };
-    if !listing.status.success() {
-        return Ok(());
-    }
-    let mut first_error = None;
-    for path in task_paths(&String::from_utf8_lossy(&listing.stdout)) {
-        if !keep(path) {
-            continue;
-        }
-        let failure = match run(&schtasks, &["/delete", "/f", "/tn", path]) {
-            Some(output) if output.status.success() => continue,
-            Some(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-            None => "schtasks.exe could not start".to_owned(),
-        };
-        first_error.get_or_insert(CameraError::Os(failure));
-    }
-    first_error.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! Registers and deletes the camera switch tasks through the Task Scheduler COM
+//! Registers, lists and deletes the camera switch tasks through the Task Scheduler COM
 //! API. The task XML is passed to Windows as text and never written to disk, so
 //! no other process can change a task definition between writing it and
 //! registering it.
@@ -13,15 +13,18 @@
 
 use std::thread;
 
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::TaskScheduler::{
-    ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_LOGON_SERVICE_ACCOUNT, TaskScheduler,
+    ITaskFolder, ITaskService, TASK_CREATE_OR_UPDATE, TASK_ENUM_HIDDEN, TASK_LOGON_SERVICE_ACCOUNT,
+    TaskScheduler,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{BSTR, Error as WindowsError};
 
+use super::account::canonical_sid;
 use super::camera_tasks::task_leaf;
 use crate::system_camera::CameraError;
 
@@ -34,12 +37,23 @@ const OPENLOGI_FOLDER: &str = "\\OpenLogi";
 /// The last segment of [`CAMERA_FOLDER`].
 const CAMERA_LEAF: &str = "Camera";
 
+/// The SID of the built-in Administrators group.
+const ADMINISTRATORS: &str = "S-1-5-32-544";
+
+/// The SID of the SYSTEM account.
+const SYSTEM: &str = "S-1-5-18";
+
+/// `FILE_GENERIC_READ | FILE_GENERIC_EXECUTE`: read a task and start it.
+const READ_AND_START: u32 = 0x0012_00a9;
+
 /// The security descriptor of every switch task. Administrators and SYSTEM keep
-/// full control; interactive users may read and start the task, never change or
-/// delete it. Without it the non-elevated agent can neither see nor start the
-/// task: a task registered with an empty descriptor gets the default one, which
-/// grants access to administrators and SYSTEM only.
-const TASK_SDDL: &str = "D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;IU)";
+/// full control; `account`, the user who allowed the camera switch, may read and
+/// start the task, never change or delete it. Every other user of the PC gets
+/// nothing, so another signed-in user cannot turn a camera on. Without the
+/// account's entry the non-elevated agent can neither see nor start the task.
+fn task_sddl(account: &str) -> String {
+    format!("D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;{account})")
+}
 
 fn os_error(error: &WindowsError) -> CameraError {
     CameraError::Os(error.message())
@@ -137,21 +151,26 @@ fn openlogi_folder(service: &ITaskService) -> Result<ITaskFolder, CameraError> {
 }
 
 /// Registers every `(full task path, task XML)` pair in the camera folder, as
-/// SYSTEM. An existing task of the same name is replaced. Every task is attempted
-/// and every refusal is reported, as one entry of [`CameraError::TaskFailures`].
-pub(crate) fn register_tasks(tasks: Vec<(String, String)>) -> Result<(), CameraError> {
-    on_task_thread(move || register_on_thread(&tasks))
+/// SYSTEM, startable only by the user `account` (a canonical SID) besides
+/// administrators. An existing task of the same name is replaced. Every task is
+/// attempted and every refusal is reported, as one entry of
+/// [`CameraError::TaskFailures`].
+pub(crate) fn register_tasks(
+    tasks: Vec<(String, String)>,
+    account: String,
+) -> Result<(), CameraError> {
+    on_task_thread(move || register_on_thread(&tasks, &account))
 }
 
-fn register_on_thread(tasks: &[(String, String)]) -> Result<(), CameraError> {
+fn register_on_thread(tasks: &[(String, String)], account: &str) -> Result<(), CameraError> {
     let service = connect()?;
     let folder = camera_folder(&service)?;
     let mut failures = Vec::new();
     for (name, xml) in tasks {
         match task_leaf(name) {
             Some(leaf) => {
-                if let Err(error) = register_one(&folder, leaf, xml) {
-                    failures.push(task_failure(leaf, &error));
+                if let Err(failure) = register_one(&folder, leaf, xml, account) {
+                    failures.push(failure);
                 }
             }
             None => failures.push(format!("{name}: the task is outside the camera folder")),
@@ -164,10 +183,12 @@ fn register_on_thread(tasks: &[(String, String)]) -> Result<(), CameraError> {
     }
 }
 
-/// Registers one task `leaf` in `folder` from its XML, as SYSTEM. Then it reads the
-/// task's DACL: if that DACL admits interactive users, the task is done. Otherwise,
-/// or when the read fails, it sets [`TASK_SDDL`] and returns the result of that call.
-fn register_one(folder: &ITaskFolder, leaf: &str, xml: &str) -> Result<(), WindowsError> {
+/// Registers one task `leaf` in `folder` from its XML, as SYSTEM, then sets its
+/// descriptor again and reads it back. Replacing a task can keep the descriptor it
+/// had, so the read decides: a task that anyone else may start is deleted and
+/// reported as a failure.
+fn register_one(folder: &ITaskFolder, leaf: &str, xml: &str, account: &str) -> Result<(), String> {
+    let sddl = task_sddl(account);
     // SAFETY: `folder` is a live task folder; the BSTRs and VARIANTs are owned
     // values alive for the call. The user id is SYSTEM with the service-account
     // logon type, so no password is passed.
@@ -179,29 +200,76 @@ fn register_one(folder: &ITaskFolder, leaf: &str, xml: &str) -> Result<(), Windo
             &VARIANT::from("SYSTEM"),
             &VARIANT::default(),
             TASK_LOGON_SERVICE_ACCOUNT,
-            &VARIANT::from(TASK_SDDL),
+            &VARIANT::from(sddl.as_str()),
         )
-    }?;
-    // SAFETY: `task` is the live registered task just returned; it is only read
-    // here. A failed read is treated as a DACL without interactive users.
-    let dacl = unsafe { task.GetSecurityDescriptor(DACL_SECURITY_INFORMATION) }
-        .map(|text| text.to_string())
-        .unwrap_or_default();
-    if admits_interactive_users(&dacl) {
-        return Ok(());
     }
+    .map_err(|error| task_failure(leaf, &error))?;
     // SAFETY: `task` is the live registered task just returned; the BSTR is an
     // owned value alive for the call and flags 0 is the only value.
-    unsafe { task.SetSecurityDescriptor(&BSTR::from(TASK_SDDL), 0) }
+    let secured = unsafe { task.SetSecurityDescriptor(&BSTR::from(sddl.as_str()), 0) }
+        // SAFETY: `task` is live and only read here.
+        .and_then(|()| unsafe { task.GetSecurityDescriptor(DACL_SECURITY_INFORMATION) })
+        .map_err(|error| task_failure(leaf, &error))
+        .and_then(|dacl| {
+            if only_account_may_start(&dacl.to_string(), account) {
+                Ok(())
+            } else {
+                Err(format!("{leaf}: Windows did not keep the task permissions"))
+            }
+        });
+    secured.map_err(|failure| {
+        // SAFETY: deletes only the task registered above, by its own name.
+        match unsafe { folder.DeleteTask(&BSTR::from(leaf), 0) } {
+            Ok(()) => failure,
+            Err(error) => format!("{failure}; not deleted: {}", task_failure(leaf, &error)),
+        }
+    })
 }
 
 /// The `DACL_SECURITY_INFORMATION` flag of `GetSecurityDescriptor`: the Win32 value 4.
 const DACL_SECURITY_INFORMATION: i32 = 4;
 
-/// Whether a DACL in SDDL text grants access to interactive users: one of its
-/// entries ends in `;;;IU)`. Empty or unreadable text does not.
-fn admits_interactive_users(dacl: &str) -> bool {
-    dacl.split(')').any(|ace| ace.ends_with(";;;IU"))
+/// Whether a DACL in SDDL text lets `account` read and start the task, and admits
+/// nobody else but administrators and SYSTEM. Every entry must be understood:
+/// anything that is not a plain allow entry of a known identity fails.
+fn only_account_may_start(dacl: &str, account: &str) -> bool {
+    let mut account_may_start = false;
+    for ace in dacl.split('(').skip(1) {
+        let fields: Vec<&str> = ace.trim_end().trim_end_matches(')').split(';').collect();
+        let ["A", _, rights, "", "", trustee] = fields[..] else {
+            return false;
+        };
+        match canonical_sid(trustee) {
+            Some(sid) if sid == ADMINISTRATORS || sid == SYSTEM => {}
+            Some(sid) if sid == account && access_mask(rights) == Some(READ_AND_START) => {
+                account_may_start = true;
+            }
+            _ => return false,
+        }
+    }
+    account_may_start
+}
+
+/// The access mask of an SDDL rights field: a hexadecimal number or a run of the
+/// file-right names Windows writes for a task. `None` for anything else.
+fn access_mask(rights: &str) -> Option<u32> {
+    if let Some(hex) = rights.strip_prefix("0x") {
+        return u32::from_str_radix(hex, 16).ok();
+    }
+    let mut rest = rights;
+    let mut mask = 0;
+    while !rest.is_empty() {
+        let (name, tail) = rest.split_at_checked(2)?;
+        mask |= match name {
+            "FA" => 0x001f_01ff,
+            "FR" => 0x0012_0089,
+            "FW" => 0x0012_0116,
+            "FX" => 0x0012_00a0,
+            _ => return None,
+        };
+        rest = tail;
+    }
+    Some(mask)
 }
 
 /// Asks Task Scheduler whether it accepts `xml` as a task definition. Read only:
@@ -220,6 +288,80 @@ pub(crate) fn check_task_xml(xml: &str) -> Result<(), CameraError> {
         unsafe { definition.SetXmlText(&BSTR::from(xml.as_str())) }
             .map_err(|error| os_error(&error))
     })
+}
+
+/// Deletes every task of the camera folder whose full path `selected` accepts,
+/// then lists the folder again: success means none of them is left. A folder that
+/// does not exist is success; a folder that cannot be read is a failure. Every
+/// task is attempted and every refusal is reported.
+pub(crate) fn delete_tasks(
+    selected: impl Fn(&str) -> bool + Send + 'static,
+) -> Result<(), CameraError> {
+    on_task_thread(move || {
+        let service = connect()?;
+        let Some(folder) = existing_camera_folder(&service)? else {
+            return Ok(());
+        };
+        let chosen = |leaf: &String| selected(&format!("{CAMERA_FOLDER}\\{leaf}"));
+        let mut failures = Vec::new();
+        for leaf in task_leaves(&folder)?.into_iter().filter(chosen) {
+            // SAFETY: `folder` is live and the name is an owned value; flags 0 is
+            // the only value.
+            if let Err(error) = unsafe { folder.DeleteTask(&BSTR::from(leaf.as_str()), 0) } {
+                failures.push(task_failure(&leaf, &error));
+            }
+        }
+        if failures.is_empty() {
+            failures = task_leaves(&folder)?
+                .into_iter()
+                .filter(chosen)
+                .map(|leaf| format!("{leaf}: the task is still registered"))
+                .collect();
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(CameraError::TaskFailures(failures))
+        }
+    })
+}
+
+/// The camera folder, or `None` when Windows says that it does not exist.
+fn existing_camera_folder(service: &ITaskService) -> Result<Option<ITaskFolder>, CameraError> {
+    // SAFETY: plain query on a connected service with a fresh BSTR argument.
+    match unsafe { service.GetFolder(&BSTR::from(CAMERA_FOLDER)) } {
+        Ok(folder) => Ok(Some(folder)),
+        Err(error) if means_absent(&error) => Ok(None),
+        Err(error) => Err(os_error(&error)),
+    }
+}
+
+/// Whether `error` says that a task folder does not exist, as opposed to a folder
+/// that could not be read.
+fn means_absent(error: &WindowsError) -> bool {
+    [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]
+        .into_iter()
+        .any(|absent| error.code() == absent.to_hresult())
+}
+
+/// The names of every task in `folder`, hidden ones included.
+fn task_leaves(folder: &ITaskFolder) -> Result<Vec<String>, CameraError> {
+    // SAFETY: plain read of a live folder.
+    let tasks = unsafe { folder.GetTasks(TASK_ENUM_HIDDEN.0) }.map_err(|error| os_error(&error))?;
+    // SAFETY: plain read of a live collection.
+    let count = unsafe { tasks.Count() }.map_err(|error| os_error(&error))?;
+    (1..=count)
+        .map(|index| {
+            // SAFETY: the collection is live, counts from 1, and `index` is in range.
+            unsafe {
+                tasks
+                    .get_Item(&VARIANT::from(index))
+                    .and_then(|task| task.Name())
+            }
+            .map(|name| name.to_string())
+            .map_err(|error| os_error(&error))
+        })
+        .collect()
 }
 
 /// Deletes the camera folder `\OpenLogi\Camera`, and nothing else. Call it only
@@ -243,9 +385,11 @@ mod tests {
     use std::path::Path;
 
     use windows::Win32::System::TaskScheduler::TASK_VALIDATE_ONLY;
+    use windows::core::HRESULT;
 
     use super::*;
     use crate::system_camera::CameraPower;
+    use crate::windows::account::current_account_sid;
     use crate::windows::camera_tasks::{TASK_FOLDER, arguments, task_xml};
 
     #[test]
@@ -254,28 +398,69 @@ mod tests {
         assert_eq!(format!("{OPENLOGI_FOLDER}\\{CAMERA_LEAF}"), CAMERA_FOLDER);
     }
 
+    const ACCOUNT: &str = "S-1-5-21-1000000001-1000000002-1000000003-1001";
+    const OTHER: &str = "S-1-5-21-1000000001-1000000002-1000000003-1002";
+
     #[test]
-    fn the_interactive_users_may_only_read_and_start_the_task() {
-        assert_eq!(TASK_SDDL, "D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;IU)");
-        let interactive: Vec<&str> = TASK_SDDL
-            .split(')')
-            .filter(|ace| ace.ends_with(";;;IU"))
-            .collect();
-        assert_eq!(interactive, ["(A;;FRFX;;;IU"]);
+    fn the_account_may_only_read_and_start_the_task() {
+        let sddl = task_sddl(ACCOUNT);
+        assert_eq!(
+            sddl,
+            format!("D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;{ACCOUNT})")
+        );
+        assert!(only_account_may_start(&sddl, ACCOUNT));
+        assert!(!only_account_may_start(&sddl, OTHER));
+    }
+
+    /// The shape Windows returns: masks as numbers, plus the entries it inherits
+    /// from the folder and adds for SYSTEM.
+    #[test]
+    fn the_descriptor_windows_reports_is_accepted() {
+        let dacl = format!(
+            "D:AI(A;;FA;;;BA)(A;;FA;;;SY)(A;;0x1200a9;;;{ACCOUNT})(A;ID;0x1f019f;;;BA)\
+             (A;ID;0x1f019f;;;SY)(A;ID;FA;;;BA)(A;;FR;;;SY)"
+        );
+        assert!(only_account_may_start(&dacl, ACCOUNT));
     }
 
     #[test]
-    fn a_dacl_that_grants_interactive_users_is_done() {
-        assert!(admits_interactive_users("D:(A;;FRFX;;;IU)"));
-        assert!(admits_interactive_users("D:(A;;0x1200a9;;;IU)"));
+    fn a_descriptor_that_admits_anyone_else_is_refused() {
+        for trustee in ["IU", "WD", "AU", "BU", "S-1-5-4", OTHER, "unknown"] {
+            for entry in [
+                format!("(A;;FR;;;{trustee})"),
+                format!("(A;ID;0x1200a9;;;{trustee})"),
+            ] {
+                let dacl = format!("{}{entry}", task_sddl(ACCOUNT));
+                assert!(!only_account_may_start(&dacl, ACCOUNT), "{dacl}");
+            }
+        }
     }
 
     #[test]
-    fn a_dacl_without_interactive_users_is_repaired() {
-        assert!(!admits_interactive_users(
-            "D:AI(A;;FR;;;SY)(A;ID;0x1f019f;;;BA)(A;ID;0x1f019f;;;SY)(A;ID;FA;;;BA)"
-        ));
-        assert!(!admits_interactive_users(""));
+    fn the_account_never_gets_more_or_less_than_start() {
+        for rights in ["FA", "FR", "FX", "FRFW", "0x1f019f", "GA", "F", ""] {
+            let dacl = format!("D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;{rights};;;{ACCOUNT})");
+            assert!(!only_account_may_start(&dacl, ACCOUNT), "{dacl}");
+        }
+    }
+
+    #[test]
+    fn a_missing_or_unusual_descriptor_is_refused() {
+        let denied = format!("D:(D;;FX;;;{ACCOUNT})(A;;FRFX;;;{ACCOUNT})");
+        for dacl in ["", "D:", "D:NO_ACCESS_CONTROL", "D:(A;;FA;;;BA)", &denied] {
+            assert!(!only_account_may_start(dacl, ACCOUNT), "{dacl}");
+        }
+    }
+
+    #[test]
+    fn only_a_missing_folder_counts_as_absent() {
+        let failed = |code: u32| WindowsError::from_hresult(HRESULT(code.cast_signed()));
+        assert!(means_absent(&failed(0x8007_0002)));
+        assert!(means_absent(&failed(0x8007_0003)));
+        // Access denied, service unavailable, RPC server unavailable.
+        for code in [0x8007_0005, 0x8004_1315, 0x8007_06ba] {
+            assert!(!means_absent(&failed(code)), "{code:#x}");
+        }
     }
 
     /// Task Scheduler checks the definition, the account, the logon type and the
@@ -283,6 +468,7 @@ mod tests {
     /// with `TASK_VALIDATE_ONLY` in the root folder, under a name no task uses.
     #[test]
     fn task_scheduler_accepts_a_switch_task_with_the_camera_descriptor() {
+        let account = current_account_sid().expect("the test process has a user");
         let xml = task_xml(
             Path::new("C:\\Windows\\System32\\pnputil.exe"),
             &arguments("USB\\VID_046D&PID_0825\\A", CameraPower::Off),
@@ -303,7 +489,7 @@ mod tests {
                     &VARIANT::from("SYSTEM"),
                     &VARIANT::default(),
                     TASK_LOGON_SERVICE_ACCOUNT,
-                    &VARIANT::from(TASK_SDDL),
+                    &VARIANT::from(task_sddl(&account).as_str()),
                 )
             }
             // A validate-only call returns no task. The generated wrapper turns

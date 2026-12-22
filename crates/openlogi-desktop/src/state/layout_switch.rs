@@ -150,9 +150,7 @@ impl AppState {
     /// Read the Windows layouts into the cache, and report whether they
     /// changed. Called at startup and when the main window becomes active.
     pub(crate) fn refresh_input_layouts(cx: &mut App) -> bool {
-        let chosen = AppState::try_read(cx)
-            .map(AppState::all_chosen_input_layouts)
-            .unwrap_or_default();
+        let chosen = AppState::try_read(cx).map_or_default(AppState::all_chosen_input_layouts);
         let catalog = InputLayoutCatalog::read_system(&chosen);
         Self::update(cx, |state, _cx| state.set_input_layouts(catalog))
     }

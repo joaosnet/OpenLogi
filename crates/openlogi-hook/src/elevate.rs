@@ -116,9 +116,7 @@ pub fn read_camera_report() -> Vec<String> {
     let Some(path) = camera_report_path() else {
         return Vec::new();
     };
-    std::fs::read_to_string(path)
-        .map(|text| text.lines().map(str::to_owned).collect())
-        .unwrap_or_default()
+    std::fs::read_to_string(path).map_or_default(|text| text.lines().map(str::to_owned).collect())
 }
 
 #[cfg(test)]

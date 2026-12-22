@@ -22,12 +22,17 @@ use crate::state::{
     StateEvent, camera_rows,
 };
 
+/// The user every fake run asks for.
+const ACCOUNT: &str = "S-1-5-21-1-2-3-1001";
+
 /// An elevated runner that records its arguments and always gives `answer`.
 pub(crate) struct FakeRunner {
     /// The arguments of every call, in order.
     pub(crate) calls: Mutex<Vec<Vec<String>>>,
     /// What every call returns.
     answer: Result<ElevatedRun, ElevateError>,
+    /// The user the runner reports.
+    account: Option<String>,
 }
 
 impl FakeRunner {
@@ -36,6 +41,7 @@ impl FakeRunner {
         Arc::new(Self {
             calls: Mutex::new(Vec::new()),
             answer,
+            account: Some(ACCOUNT.to_owned()),
         })
     }
 }
@@ -47,6 +53,10 @@ impl ElevatedRunner for FakeRunner {
             .expect("the fake runner lock is not poisoned")
             .push(arguments.to_vec());
         self.answer.clone()
+    }
+
+    fn account(&self) -> Option<String> {
+        self.account.clone()
     }
 }
 
@@ -201,18 +211,67 @@ fn a_second_camera_request_is_ignored_while_one_runs() {
 
 #[test]
 fn each_permission_change_passes_the_arguments_the_agent_expects() {
-    assert_eq!(
-        CameraPermissionRequest::AllCameras.arguments(),
-        ["camera-permission", "allow"]
-    );
-    assert_eq!(
-        CameraPermissionRequest::OneCamera("cam-a".to_owned()).arguments(),
-        ["camera-permission", "allow-camera", "cam-a"]
-    );
-    assert_eq!(
-        CameraPermissionRequest::Remove.arguments(),
-        ["camera-permission", "remove"]
-    );
+    let account = ACCOUNT.to_owned();
+    for (request, expected) in [
+        (
+            CameraPermissionRequest::AllCameras,
+            vec!["camera-permission", "allow", ACCOUNT],
+        ),
+        (
+            CameraPermissionRequest::OneCamera("cam-a".to_owned()),
+            vec!["camera-permission", "allow-camera", ACCOUNT, "cam-a"],
+        ),
+        (
+            CameraPermissionRequest::Remove,
+            vec!["camera-permission", "remove"],
+        ),
+        (
+            CameraPermissionRequest::AllowVirtualCamera,
+            vec!["camera-permission", "allow-virtual-camera"],
+        ),
+        (
+            CameraPermissionRequest::RemoveVirtualCamera,
+            vec!["camera-permission", "remove-virtual-camera"],
+        ),
+    ] {
+        let arguments = request
+            .arguments(|| Some(account.clone()))
+            .expect("the user is known");
+        assert_eq!(arguments, expected, "{request:?}");
+    }
+}
+
+/// Without a known user the switch tasks would have nobody to belong to, so the
+/// elevation prompt never appears. The other changes do not need one.
+#[test]
+fn an_unknown_user_stops_only_the_changes_that_need_one() {
+    let runner = FakeRunner {
+        calls: Mutex::new(Vec::new()),
+        answer: Ok(ElevatedRun::Finished { exit_code: 0 }),
+        account: None,
+    };
+
+    for request in [
+        CameraPermissionRequest::AllCameras,
+        CameraPermissionRequest::OneCamera("cam-a".to_owned()),
+    ] {
+        assert!(matches!(
+            run_camera_request(&runner, &request),
+            CameraRequestOutcome::Failed(ElevateError::Os(_))
+        ));
+    }
+    assert!(runner.calls.lock().expect("lock").is_empty());
+
+    for request in [
+        CameraPermissionRequest::Remove,
+        CameraPermissionRequest::AllowVirtualCamera,
+        CameraPermissionRequest::RemoveVirtualCamera,
+    ] {
+        assert_eq!(
+            run_camera_request(&runner, &request),
+            CameraRequestOutcome::Applied
+        );
+    }
 }
 
 #[test]

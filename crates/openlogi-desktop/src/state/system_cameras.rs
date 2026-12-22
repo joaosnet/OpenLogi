@@ -11,7 +11,8 @@ use gpui::App;
 use openlogi_core::config::ChosenCamera;
 use openlogi_hook::{
     CameraConnection, CameraPermission, CameraSourceState, ElevateError, ElevatedRun, SystemCamera,
-    camera_permission, camera_source_state, read_camera_report, run_elevated, system_cameras,
+    camera_account, camera_permission, camera_source_state, read_camera_report, run_elevated,
+    system_cameras,
 };
 use tracing::{debug, warn};
 
@@ -139,20 +140,31 @@ pub enum CameraPermissionRequest {
     AllCameras,
     /// Register the camera with this device instance id.
     OneCamera(String),
-    /// Remove the permission.
+    /// Remove the permission to turn cameras off.
     Remove,
+    /// Install the OpenLogi camera, and nothing else.
+    AllowVirtualCamera,
+    /// Remove the OpenLogi camera, and nothing else.
+    RemoveVirtualCamera,
 }
 
 impl CameraPermissionRequest {
-    /// The arguments the elevated agent is started with for this change.
+    /// The arguments the elevated agent is started with for this change. `account`
+    /// reads the SID of the user who may turn cameras off; it is asked only for the
+    /// changes that give that permission. `None` when they need it and it is unknown.
     #[must_use]
-    pub fn arguments(&self) -> Vec<String> {
-        let command = CAMERA_PERMISSION_COMMAND.to_owned();
+    pub fn arguments(&self, account: impl FnOnce() -> Option<String>) -> Option<Vec<String>> {
+        let mut arguments = vec![CAMERA_PERMISSION_COMMAND.to_owned()];
         match self {
-            Self::AllCameras => vec![command, "allow".to_owned()],
-            Self::OneCamera(id) => vec![command, "allow-camera".to_owned(), id.clone()],
-            Self::Remove => vec![command, "remove".to_owned()],
+            Self::AllCameras => arguments.extend(["allow".to_owned(), account()?]),
+            Self::OneCamera(id) => {
+                arguments.extend(["allow-camera".to_owned(), account()?, id.clone()]);
+            }
+            Self::Remove => arguments.push("remove".to_owned()),
+            Self::AllowVirtualCamera => arguments.push("allow-virtual-camera".to_owned()),
+            Self::RemoveVirtualCamera => arguments.push("remove-virtual-camera".to_owned()),
         }
+        Some(arguments)
     }
 }
 
@@ -162,6 +174,10 @@ pub trait ElevatedRunner: Send + Sync {
     /// Run the agent with `arguments`, elevated. A declined prompt is
     /// [`ElevatedRun::Declined`], not an error.
     fn run(&self, arguments: &[String]) -> Result<ElevatedRun, ElevateError>;
+
+    /// The SID of the user this program runs as, read before the elevation prompt,
+    /// because another administrator may answer it.
+    fn account(&self) -> Option<String>;
 }
 
 /// The real runner: starts the agent beside this program, elevated.
@@ -173,6 +189,10 @@ impl ElevatedRunner for AgentElevation {
         let program = agent_binary_path()
             .ok_or_else(|| ElevateError::Os("the agent program was not found".to_owned()))?;
         run_elevated(&program, arguments)
+    }
+
+    fn account(&self) -> Option<String> {
+        camera_account()
     }
 }
 
@@ -198,7 +218,11 @@ pub fn run_camera_request(
     runner: &dyn ElevatedRunner,
     request: &CameraPermissionRequest,
 ) -> CameraRequestOutcome {
-    let outcome = match runner.run(&request.arguments()) {
+    let run = request
+        .arguments(|| runner.account())
+        .ok_or_else(|| ElevateError::Os("the current Windows user is unknown".to_owned()))
+        .and_then(|arguments| runner.run(&arguments));
+    let outcome = match run {
         Ok(ElevatedRun::Finished { exit_code: 0 }) => CameraRequestOutcome::Applied,
         Ok(ElevatedRun::Finished { exit_code }) => CameraRequestOutcome::ExitedWith(exit_code),
         Ok(ElevatedRun::Declined) => CameraRequestOutcome::Declined,
